@@ -17,7 +17,6 @@
     <span class="status" id="bot-state"><span class="dot"></span>connecting…</span>
     <span class="spacer"></span>
     <span class="meta" id="clock"></span>
-    <button class="btn sm" id="refresh">Refresh</button>
   </div>
 </header>
 
@@ -118,8 +117,11 @@
         <h2>Games</h2>
         <span class="sub" id="games-sub"></span>
         <span class="spacer"></span>
-        <button class="btn sm" id="games-sync-bgg">Sync from BGG</button>
-        <button class="btn sm" id="games-update">Update collection</button>
+        <button class="btn sm" id="games-settings" data-goto="settings" data-goto-card="collection-card"
+                title="How the collection is built, and each source's last download">Settings</button>
+        <button class="btn sm" id="games-refresh"
+                title="Rebuild the collection from the sources already downloaded">Refresh</button>
+        <button class="btn sm primary" id="games-sync-bgg">Sync BGG</button>
       </header>
       <div class="games-tools">
         <input id="games-search" type="search" placeholder="Search games…"
@@ -220,51 +222,47 @@
 
     <div class="card" id="collection-card">
       <header>
-        <h2>Update collection</h2>
+        <h2>Collection</h2>
         <span class="sub" id="collection-sub"></span>
       </header>
       <div class="body">
         <p class="hint">
-          The Games tab is built from one file, <code>data/games.json</code>, rebuilt from scratch every
-          time you update. Two sources can feed it and they answer different questions, so the usual
-          answer is <strong>both</strong>: BoardGameGeek first, then Geekgroup over the top.
+          The Games tab shows one collection, built from two sources. Steps 1–3 each download one
+          source and rebuild the collection when they finish; step 4 explains how the two are combined.
+          Each source keeps its own last download, so syncing one never erases the other.
         </p>
 
         <div class="step">
-          <h3><span class="step-n">1</span> Sync from BoardGameGeek</h3>
+          <h3><span class="step-n">1</span> BoardGameGeek</h3>
           <p class="hint">
-            The primary source, and the only one with <strong>box art</strong> and <strong>per-person
-            statuses</strong> — who owns what, who previously owned it, who has it on a wishlist or wants
-            to play it. Every status on this list is what the filter chips on the Games tab filter by.
-            It pulls each linked player's collection directly, with no browser session involved.
+            The only source of <strong>box art</strong>, and of <strong>statuses</strong> for each linked
+            player — owned, previously owned, wishlist, want to play, for trade — straight from their BGG
+            accounts. No browser session involved.
           </p>
+          <dl class="verify" id="source-bgg"></dl>
           <div class="form-row">
             <div class="actions">
               <button class="btn primary" id="collection-sync-bgg">Sync from BGG</button>
-              <button class="btn quiet" id="collection-rebuild">Rebuild without fetching</button>
+              <button class="btn quiet" id="source-bgg-reread">Re-read last download</button>
             </div>
           </div>
           <p class="hint">
             Needs <code>BGG_APP_TOKEN</code> in <code>data/.env</code> (register at
             <a href="https://boardgamegeek.com/applications" target="_blank" rel="noreferrer noopener">boardgamegeek.com/applications</a>)
-            and at least one player linked to a BGG account on the Players tab. The token never comes
-            back to this page. <strong>Rebuild</strong> re-parses the last sync already saved under
-            <code>data/bgg-raw/</code> — the thing to press after linking a new player, since that
-            changes whose ratings count.
+            and players linked to BGG accounts on the Players tab. The token never comes back to this page.
+            <strong>Re-read last download</strong> re-parses the files that sync saved, without fetching again.
           </p>
-          <p class="hint" id="collection-bgg-hint"></p>
         </div>
 
         <div class="step">
-          <h3><span class="step-n">2</span> Supplement from Geekgroup <span class="pill">Optional</span></h3>
+          <h3><span class="step-n">2</span> Geekgroup</h3>
           <p class="hint">
-            Geekgroup knows four things BoardGameGeek's collection API will not tell us without a
-            request per twenty games: <strong>weight</strong>, the community's <strong>best and
-            recommended player counts</strong>, <strong>estimated value</strong>, and your group's own
-            <strong>group rating</strong>. Supplementing fills those gaps and refreshes the group
-            rating. It never touches ownership, statuses or box art — the Geekgroup dump covers everyone
-            in the group, including people who are not in this Discord.
+            Fills in what BGG's collection API leaves out: <strong>weight</strong>, the community's
+            <strong>best and recommended player counts</strong>, <strong>estimated value</strong>, and
+            your <strong>group rating</strong>. It also has statuses for everyone in the Geekgroup, which
+            count only for players you have linked.
           </p>
+          <dl class="verify" id="source-geekgroup"></dl>
           <div class="field">
             <label for="set-bgg-request">Captured request</label>
             <textarea id="set-bgg-request" rows="4" spellcheck="false" autocomplete="off"
@@ -275,14 +273,15 @@
             <div class="actions">
               <button class="btn" id="bgg-save">Save request</button>
               <button class="btn quiet" id="bgg-test">Test</button>
-              <button class="btn quiet" id="games-sync">Sync from Geekgroup</button>
+              <button class="btn primary" id="games-sync">Sync from Geekgroup</button>
+              <button class="btn quiet" id="source-geekgroup-reread">Re-read last download</button>
             </div>
           </div>
           <p class="hint">
             On <a href="https://geekgroup.app" target="_blank" rel="noreferrer noopener">geekgroup.app</a>, open your
             group's collection with the browser's network tab recording. Right-click the
-            <code>collection.json</code> request → <strong>Copy → Copy as cURL</strong>, and paste the whole thing
-            here. Then press <strong>Test</strong>.
+            <code>collection.json</code> request → <strong>Copy → Copy as cURL</strong>, paste the whole thing
+            here, and press <strong>Test</strong>.
           </p>
           <p class="hint">
             It has to be the whole request, not just the URL: this is an undocumented <code>POST</code> whose
@@ -290,22 +289,24 @@
             without those and the API answers <em>200</em> with a large public group instead of an error — so
             the sync checks the page count and stops rather than quietly pulling ten thousand strangers' games.
           </p>
-          <p class="hint">
-            <strong>Sync from Geekgroup</strong> replaces the whole library with the Geekgroup crawl —
-            the right call only when Geekgroup is your only source, since it has no box art. To keep a
-            BGG sync and fill its gaps, use a saved dump below instead.
-          </p>
           <p class="hint" id="bgg-request-summary"></p>
           <p class="hint" id="bgg-hint"></p>
         </div>
 
         <div class="step">
-          <h3><span class="step-n">3</span> Or work from a saved dump</h3>
+          <h3><span class="step-n">3</span> Geekgroup from a saved file <span class="pill">No session needed</span></h3>
           <p class="hint">
-            No session to capture, and the same two choices. Save the <code>collection.json</code>
-            response from the network tab (one page, or an array of pages) or download the group's CSV
-            export, then <strong>Upload</strong> it here — or copy it into <code>data/bgg-import/</code>
-            on the host.
+            The same Geekgroup data as step 2, from a file instead of a signed-in session — for when the
+            captured request has expired, or you would rather not paste cookies at all. Loading a file
+            <strong>replaces the Geekgroup source's last download</strong>, exactly as a sync would, and is
+            dated when you load it.
+          </p>
+          <p class="hint">
+            Either save the <code>collection.json</code> response from the network tab (one page, or an array
+            of pages), or use Geekgroup's CSV export. The CSV covers the whole collection in one file but names
+            nobody — it gives owner counts, not owners — so it can add weight and player counts but cannot say
+            which of your players own what. <strong>Upload</strong> it here, or copy it into
+            <code>data/bgg-import/</code> on the host.
           </p>
           <div class="form-row">
             <div class="field">
@@ -316,18 +317,30 @@
               <input type="file" id="games-upload" accept=".json,.csv" hidden
                      aria-label="Upload a Geekgroup dump">
               <button type="button" class="btn quiet" id="games-upload-btn">Upload</button>
-              <button class="btn primary" id="games-supplement">Supplement</button>
-              <button class="btn quiet" id="games-import">Replace library</button>
+              <button class="btn primary" id="games-import">Load into Geekgroup source</button>
             </div>
           </div>
-          <p class="hint">
-            <strong>Supplement</strong> keeps the library you have and fills in only the four fields
-            above — the normal choice after a BGG sync. <strong>Replace library</strong> throws the
-            current library away and rebuilds it from this file alone. A CSV export carries weight and
-            player counts for everything, but no per-person owners or ratings, so replacing with one
-            costs you the Owned by column.
-          </p>
           <p class="hint" id="games-import-hint"></p>
+        </div>
+
+        <div class="step">
+          <h3><span class="step-n">4</span> Update collection</h3>
+          <p class="hint">
+            Every download above already does this. For each game, every field comes from whichever source
+            has it — and if both do, from the <strong>newer download</strong>. A ten-day-old BGG picture still
+            shows when a two-day-old Geekgroup download has none.
+          </p>
+          <p class="hint">
+            Statuses and ratings are per person: each player's come from the newest source that includes
+            them, and only from it, so a game sold since an older download does not reappear. Only
+            <strong>players linked on the Players tab</strong> count, and games only unlinked people have are left out.
+          </p>
+          <p class="hint" id="collection-summary"></p>
+          <div class="form-row">
+            <div class="actions">
+              <button class="btn" id="collection-refresh">Refresh</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

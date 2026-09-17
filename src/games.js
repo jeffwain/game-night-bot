@@ -63,10 +63,8 @@ export function getGamesMeta() {
     game_count: games.length,
     expansion_count: games.reduce((n, g) => n + (g.expansions?.length || 0), 0),
     user_count: (library.users || []).length,
-    // Null until a Geekgroup dump has been folded in on top of a sync.
-    supplement_source: library.supplement_source || null,
-    supplemented_at: library.supplemented_at || null,
-    supplemented_count: library.supplemented_count || 0,
+    // Which downloads this collection was compiled from, and how old each was.
+    sources: library.sources || null,
     image_count: games.filter(g => g.thumbnail || g.image).length
   };
 }
@@ -100,6 +98,34 @@ const RAW_KEEP = 3;
 // this repo is developed on Windows and deployed on Alpine.
 function stampFor(date = new Date()) {
   return date.toISOString().replace(/[:.]/g, '-').replace(/Z$/, 'Z');
+}
+
+/**
+ * The reverse of stampFor: a run folder name back to the ISO time it was taken.
+ * A re-read dates its source by this rather than by now, so re-parsing an old
+ * download never lets it pass for the newest one. Null for a name we did not write.
+ */
+export function stampToIso(runName) {
+  const m = String(runName || '').match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/);
+  return m ? `${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z` : null;
+}
+
+/**
+ * Which source a run belongs to, from what is in it. Folder names carry no
+ * kind -- they predate there being more than one -- but the contents always
+ * have: per-user collection XML is BGG, page dumps and CSV exports are Geekgroup.
+ */
+export function runKind(runName) {
+  const { rawDir } = getPaths();
+  let files;
+  try {
+    files = fs.readdirSync(path.join(rawDir, String(runName)));
+  } catch {
+    return null;
+  }
+  if (files.some(f => /^collection-.*\.xml$/i.test(f))) return 'bgg';
+  if (files.some(f => /^page-\d+\.(json|csv)$/i.test(f))) return 'geekgroup';
+  return null;
 }
 
 /**
@@ -146,29 +172,34 @@ export function archiveRawFiles(files, date = new Date()) {
   return runDir;
 }
 
+/**
+ * Keep the newest `keep` runs *of each kind*. Counting across kinds is how a
+ * few Geekgroup syncs in a row used to delete the only BGG run -- the one
+ * download with artwork in it. A run of no recognisable kind is left alone.
+ */
 export function pruneRaw(keep = RAW_KEEP) {
   const { rawDir } = getPaths();
   try {
-    const runs = fs.readdirSync(rawDir, { withFileTypes: true })
-      .filter(e => e.isDirectory())
-      .map(e => e.name)
-      .sort();
-    for (const name of runs.slice(0, Math.max(0, runs.length - keep))) {
-      fs.rmSync(path.join(rawDir, name), { recursive: true, force: true });
+    for (const kind of ['bgg', 'geekgroup']) {
+      for (const name of listRawRuns(kind).slice(keep)) {
+        fs.rmSync(path.join(rawDir, name), { recursive: true, force: true });
+      }
     }
   } catch (err) {
     if (err.code !== 'ENOENT') console.error('❌ Failed to prune raw archive:', err.message);
   }
 }
 
-export function listRawRuns() {
+/** Newest first. With a kind, only runs of that kind. */
+export function listRawRuns(kind = null) {
   const { rawDir } = getPaths();
   try {
-    return fs.readdirSync(rawDir, { withFileTypes: true })
+    const runs = fs.readdirSync(rawDir, { withFileTypes: true })
       .filter(e => e.isDirectory())
       .map(e => e.name)
       .sort()
       .reverse();
+    return kind ? runs.filter(name => runKind(name) === kind) : runs;
   } catch {
     return [];
   }

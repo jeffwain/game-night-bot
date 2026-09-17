@@ -774,3 +774,27 @@ body.busy main { opacity: .55; }
   .rows.games .name-body { align-items: flex-start; }
   .status-filter { overflow-x: auto; flex-wrap: nowrap; }
 }
+
+/* Per-source verification: what the last download actually brought in. A
+   definition list, because every line is "this, for that source". */
+.verify {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .25rem 1rem;
+  margin: .6rem 0 .75rem;
+  padding: .6rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: .84rem;
+}
+.verify dt { color: var(--ink-dim); }
+.verify dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.verify.failed { border-color: var(--warn-line); background: var(--warn-bg); }
+.verify.failed dt:last-of-type,
+.verify.failed dd:last-of-type { color: var(--warn-ink); }
+
+@media (max-width: 760px) {
+  .verify { grid-template-columns: 1fr; gap: 0; }
+  .verify dd { margin-bottom: .35rem; }
+}

@@ -55,6 +55,17 @@ function prettyDate(iso, withYear = false) {
   return (withYear ? DAY_YEAR : DAY).format(asDate(iso));
 }
 
+// For full timestamps (a sync, a download), not calendar dates. Slicing the
+// first ten characters off one gives the UTC day, which put an 8 PM Chicago
+// sync on the following morning.
+const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+function prettyInstant(isoTime, { withTime = false } = {}) {
+  const date = new Date(isoTime || '');
+  if (!Number.isFinite(date.getTime())) return '';
+  const day = DAY_YEAR.format(date);
+  return withTime ? `${day}, ${TIME.format(date)}` : day;
+}
+
 function dayGap(iso, todayIso) {
   return Math.round((asDate(iso) - asDate(todayIso)) / 86400000);
 }
@@ -133,12 +144,18 @@ function hostOptions(selectedId, { placeholder = null } = {}) {
   return placeholder ? `<option value="">${esc(placeholder)}</option>${opts}` : opts;
 }
 
+// Everyone either source knows about. Not library.users: the collection lists
+// linked players only, so a picker built from it could never link anyone new.
+function linkCandidates() {
+  return library?.link_candidates || library?.users || [];
+}
+
 // The accounts to choose from are whoever the last collection sync found in
 // the group, which beats asking anyone to look up a numeric BGG user id. An
 // account already claimed by someone else is left out -- the server rejects a
 // double link anyway, and offering it just invites the error.
 function bggOptions(player) {
-  const users = library?.users || [];
+  const users = linkCandidates();
   const taken = new Set(
     state.players.filter(p => p.id !== player.id && p.bgg_user_id).map(p => Number(p.bgg_user_id))
   );
@@ -163,7 +180,7 @@ function bggOptions(player) {
 // such list until after the first sync, so a username box is how you link
 // someone without a captured Geekgroup request.
 function bggField(player) {
-  const users = library?.users || [];
+  const users = linkCandidates();
   if (users.length) {
     return `<select data-act="bgg" aria-label="BGG account for ${esc(player.name)}">${bggOptions(player)}</select>`;
   }
@@ -506,28 +523,36 @@ function renderGames() {
   $('#count-games').textContent = games.length;
 
   const syncing = library?.sync?.status === 'running';
+  const running = syncing ? library.sync.source : null;
   const bggReady = Boolean(state?.settings?.bggAppTokenSet);
-  for (const id of ['#games-import', '#games-supplement']) {
+
+  // One sync at a time, server-side, so every download button is off while any
+  // runs -- and the one that is running says so, on whichever tab it sits.
+  const setBusy = (id, busy, label) => {
     const btn = $(id);
-    if (btn) btn.disabled = syncing || !$('#games-import-file')?.options.length;
-  }
-  if ($('#games-sync')) {
-    $('#games-sync').disabled = syncing;
-    $('#games-sync').textContent = syncing && library?.sync?.source === 'geekgroup'
-      ? 'Syncing…'
-      : 'Sync from Geekgroup';
-  }
-  if ($('#collection-rebuild')) $('#collection-rebuild').disabled = syncing;
-  // The same sync is offered on both tabs; whichever is on screen has to agree
-  // about whether it is running and whether the token is even set.
+    if (!btn) return;
+    btn.dataset.label ??= btn.textContent;
+    btn.disabled = syncing;
+    btn.textContent = busy ? label : btn.dataset.label;
+  };
   for (const id of ['#games-sync-bgg', '#collection-sync-bgg']) {
+    setBusy(id, running === 'bgg', 'Syncing\u2026');
     const btn = $(id);
     if (!btn) continue;
     btn.disabled = syncing || !bggReady;
-    btn.textContent = syncing && library?.sync?.source === 'bgg' ? 'Syncing…' : 'Sync from BGG';
     btn.title = bggReady
       ? 'Pull each linked player\'s collection from boardgamegeek.com'
       : 'Set BGG_APP_TOKEN in data/.env to enable this';
+  }
+  setBusy('#games-sync', running === 'geekgroup', 'Syncing\u2026');
+  setBusy('#games-import', running === 'import', 'Loading\u2026');
+  if ($('#games-import') && !syncing) $('#games-import').disabled = !(library?.imports || []).length;
+  for (const id of ['#games-refresh', '#collection-refresh', '#source-bgg-reread', '#source-geekgroup-reread']) {
+    setBusy(id, false, '');
+  }
+  if (!syncing) {
+    $('#source-bgg-reread').disabled = !library?.sources?.bgg?.run;
+    $('#source-geekgroup-reread').disabled = !library?.sources?.geekgroup?.run;
   }
 
   renderStatusChips();
@@ -541,7 +566,7 @@ function renderGames() {
   if (!games.length) {
     list.innerHTML = `<div class="empty">
       <h3>No games yet</h3>
-      <p>Pull each linked player's collection from BoardGameGeek, then optionally fill the gaps from Geekgroup.</p>
+      <p>Link players to their BGG accounts, then Sync BGG. Geekgroup can add weight, player counts and group ratings.</p>
       <button class="btn primary" data-goto="settings" data-goto-card="collection-card">Set up the collection</button>
     </div>`;
     return;
@@ -607,50 +632,88 @@ function renderGames() {
     </div>`).join('');
 }
 
-// The Settings card states where each step stands, so nobody has to go back to
-// the Games tab to find out whether step one has ever happened.
+// The Settings card proves each download worked, in terms of what that source
+// is for -- a BGG sync is only useful if the box art came through, a Geekgroup
+// one if the weights did -- so nobody has to go and look at the Games tab.
+const KIND_NAME = { bgg: 'BGG', geekgroup: 'Geekgroup' };
+const ORIGIN_LABEL = { sync: 'Synced', import: 'Loaded from', reread: 'Re-read' };
+
+function verifyRows(kind, source) {
+  if (!source?.fetched_at) {
+    const rows = [['Last download', 'Never']];
+    if (source?.last_error) rows.push(['Last attempt failed', source.last_error.message]);
+    return rows;
+  }
+  const st = source.stats || {};
+  const origin = source.origin === 'import'
+    ? `${ORIGIN_LABEL.import} ${source.import_file || 'a file'}`
+    : ORIGIN_LABEL[source.origin] || 'Downloaded';
+  const pct = (n) => (st.games ? ` (${Math.round((n / st.games) * 100)}%)` : '');
+  const rows = [
+    ['Last download', `${prettyInstant(source.fetched_at, { withTime: true })} \u00b7 ${origin}`],
+    ['Games', `${st.games ?? 0}${st.expansions ? ` \u00b7 ${plural(st.expansions, 'expansion', 'expansions')}` : ''}`]
+  ];
+  if (kind === 'bgg') {
+    rows.push(['Collections', (st.collections || []).join(', ') || 'None']);
+    rows.push(['Box art', `${st.images ?? 0}${pct(st.images ?? 0)}`]);
+  } else {
+    rows.push(['Members', st.members ? String(st.members) : 'Not named (CSV export)']);
+    rows.push(['Weight', `${st.with_weight ?? 0}${pct(st.with_weight ?? 0)}`]);
+    rows.push(['Group rating', `${st.with_group_rating ?? 0}${pct(st.with_group_rating ?? 0)}`]);
+  }
+  if (source.run) rows.push(['Saved as', `data/bgg-raw/${source.run}`]);
+  if (source.last_error) {
+    rows.push(['Last attempt failed',
+      `${prettyInstant(source.last_error.at, { withTime: true })}: ${source.last_error.message} \u2014 the download above is still in use.`]);
+  }
+  return rows;
+}
+
 function renderCollectionCard() {
   if (!$('#collection-card') || !state) return;
   const meta = library?.meta;
-  const linked = state.players.filter(p => p.bgg_username && Number(p.bgg_user_id) > 0).length;
-  const tokenSet = Boolean(state.settings?.bggAppTokenSet);
+
+  for (const kind of ['bgg', 'geekgroup']) {
+    const source = library?.sources?.[kind];
+    const box = $(`#source-${kind}`);
+    box.classList.toggle('failed', Boolean(source?.last_error));
+    box.innerHTML = verifyRows(kind, source)
+      .map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`)
+      .join('');
+  }
 
   $('#collection-sub').textContent = meta?.synced_at
     ? describeLibrary(meta, meta.game_count, meta.game_count)
-    : 'Nothing synced yet';
+    : 'Nothing downloaded yet';
 
-  const missing = [];
-  if (!tokenSet) missing.push('BGG_APP_TOKEN is not set in data/.env');
-  if (!linked) missing.push('no players are linked to a BGG account yet');
-  const bits = [];
-  if (missing.length) bits.push(`Not ready: ${missing.join(', and ')}.`);
-  else bits.push(`Ready: will pull ${plural(linked, 'linked collection', 'linked collections')}.`);
-  if (meta?.source === 'bgg') {
-    bits.push(`${meta.image_count} of ${plural(meta.game_count, 'game has', 'games have')} box art.`);
-  } else if (meta?.game_count) {
-    bits.push('The current library did not come from BGG, so it has no box art or per-person statuses.');
-  }
-  $('#collection-bgg-hint').textContent = bits.join(' ');
+  const used = Object.entries(meta?.sources || {})
+    .map(([kind, s]) => `${KIND_NAME[kind] || kind} from ${prettyInstant(s.fetched_at, { withTime: true })}`);
+  const linked = state.players.filter(p => Number(p.bgg_user_id) > 0).length;
+  $('#collection-summary').textContent = meta?.synced_at
+    ? `Last updated ${prettyInstant(meta.synced_at, { withTime: true })}` +
+      (used.length ? ` from ${used.join(' and ')}` : '') +
+      `: ${plural(meta.game_count, 'game', 'games')}, ${meta.image_count} with box art` +
+      (linked ? `, for ${plural(linked, 'linked player', 'linked players')}.` : '. Nobody is linked yet, so everyone counts.')
+    : 'Nothing to combine yet.';
 }
-
-const SOURCE_LABEL = { csv: 'imported from CSV', import: 'imported', geekgroup: 'synced from Geekgroup', bgg: 'synced from BGG' };
 
 function describeLibrary(meta, total, shown) {
   if (!meta?.synced_at) return '';
-  const when = prettyDate(meta.synced_at.slice(0, 10), true);
   const counted = shown === total
     ? plural(total, 'game', 'games')
     : `${shown} of ${total} games`;
   const bits = [counted];
   if (meta.expansion_count) bits.push(`${meta.expansion_count} expansions`);
-  bits.push(`${SOURCE_LABEL[meta.source] || 'loaded'} ${when}`);
-  if (meta.supplemented_at) {
-    bits.push(`gaps filled from Geekgroup ${prettyDate(meta.supplemented_at.slice(0, 10), true)}`);
+  // An old single-source library, from before compiling, still says what it was.
+  if (meta.source !== 'compiled') {
+    bits.push(`loaded ${prettyInstant(meta.synced_at)}`);
+    return bits.join(' \u00b7 ');
   }
-  // A CSV has no per-person columns to fill, and the two blank columns are
-  // otherwise unexplained.
-  if (meta.source === 'csv') bits.push('CSV has no per-person ratings or owners');
-  return bits.join(' · ');
+  bits.push(`updated ${prettyInstant(meta.synced_at)}`);
+  const from = Object.entries(meta.sources || {})
+    .map(([kind, s]) => `${KIND_NAME[kind] || kind} ${prettyInstant(s.fetched_at)}`);
+  if (from.length) bits.push(from.join(', '));
+  return bits.join(' \u00b7 ');
 }
 
 async function loadLibrary() {
@@ -676,9 +739,8 @@ function renderImportOptions() {
     : '<option value="">No files in data/bgg-import/</option>';
   select.disabled = !files.length;
   $('#games-import').disabled = !files.length;
-  $('#games-supplement').disabled = !files.length || !(library?.games || []).length;
   $('#games-import-hint').textContent = files.length
-    ? `${files.length === 1 ? '1 file' : files.length + ' files'} ready.`
+    ? `${files.length === 1 ? '1 file' : files.length + ' files'} in data/bgg-import/.`
     : 'No files in data/bgg-import/ yet.';
 }
 
@@ -696,7 +758,7 @@ function watchSync() {
       clearInterval(syncPoll);
       syncPoll = null;
       if (status.status === 'error') toast(status.error, true);
-      else toast('Collection synced');
+      else toast(`Downloaded from ${KIND_NAME[status.source] || 'the source'} and updated the collection`);
       await loadLibrary();
       refresh();
     } catch {
@@ -730,9 +792,7 @@ function renderSettings() {
       `, ${captured.bodyBytes ? `${captured.bodyBytes}-byte body` : 'no body'}.`
     : 'No request saved yet.';
 
-  $('#bgg-hint').textContent = state.library?.synced_at
-    ? `${plural(state.library.game_count, 'game', 'games')} in the library, last ${SOURCE_LABEL[state.library.source] || 'loaded'} ${prettyDate(state.library.synced_at.slice(0, 10), true)}.`
-    : 'Nothing synced yet.';
+  $('#bgg-hint').textContent = '';
 
   $('#set-bgg-username').value = state.settings.bggUsername || '';
   const bits = [];
@@ -1086,7 +1146,6 @@ document.addEventListener('DOMContentLoaded', () => {
     else $(`#tab-${to}`).focus();
   });
 
-  $('#refresh').onclick = () => refresh().then(() => toast('Reloaded'));
 
   // --- upcoming ---
   $('#upcoming-rows').onchange = ev => {
@@ -1136,12 +1195,12 @@ document.addEventListener('DOMContentLoaded', () => {
       ev.target.checked ? 'Back in the rotation' : 'Benched');
     if (act === 'bgg') {
       const bggUserId = ev.target.value ? Number(ev.target.value) : null;
-      const user = (library?.users || []).find(u => u.id === bggUserId);
+      const user = linkCandidates().find(u => u.id === bggUserId);
       mutate(`players/${id}`, {
         method: 'PATCH',
         body: { bgg_user_id: bggUserId, bgg_username: user?.username || null }
       }, bggUserId ? 'BGG account linked' : 'BGG account unlinked')
-        .then(() => api('games/rebuild', { method: 'POST' }))
+        .then(() => api('games/compile', { method: 'POST' }))
         .then(loadLibrary)
         .catch(() => {});
     }
@@ -1156,7 +1215,7 @@ document.addEventListener('DOMContentLoaded', () => {
           method: 'PATCH',
           body: { bgg_user_id: user.id, bgg_username: user.username }
         }, 'BGG account linked'))
-        .then(() => api('games/rebuild', { method: 'POST' }))
+        .then(() => api('games/compile', { method: 'POST' }))
         .then(loadLibrary)
         .catch(err => toast(err.message, true));
     }
@@ -1262,12 +1321,30 @@ document.addEventListener('DOMContentLoaded', () => {
   for (const id of ['#games-sync-bgg', '#collection-sync-bgg']) {
     if ($(id)) $(id).onclick = () => startSync({ source: 'bgg' });
   }
-  // The Games tab sends you to the card rather than carrying the whole process
-  // in a header button: the explanation is the point, not the button.
-  $('#games-update').onclick = () => {
-    showTab('settings');
-    focusCard('collection-card');
+  // Settings on the Games tab is a plain data-goto link; the delegated handler
+  // above scrolls to the card.
+  const compileCollection = async () => {
+    try {
+      await api('games/compile', { method: 'POST' });
+      await loadLibrary();
+      toast('Collection updated');
+    } catch (err) {
+      toast(err.message, true);
+    }
   };
+  $('#games-refresh').onclick = compileCollection;
+  $('#collection-refresh').onclick = compileCollection;
+  for (const kind of ['bgg', 'geekgroup']) {
+    $(`#source-${kind}-reread`).onclick = async () => {
+      try {
+        await api(`games/sources/${kind}/reread`, { method: 'POST' });
+        await loadLibrary();
+        toast(`Re-read the last ${KIND_NAME[kind]} download and updated the collection`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+  }
   $('#games-upload-btn').onclick = () => $('#games-upload').click();
   $('#games-upload').onchange = async () => {
     const picked = $('#games-upload').files[0];
@@ -1286,40 +1363,21 @@ document.addEventListener('DOMContentLoaded', () => {
       library.imports = data.imports;
       renderImportOptions();
       $('#games-import-file').value = data.file;
-      toast(`Saved ${data.file} — Supplement or Replace library to load it`);
+      toast(`Saved ${data.file} — press Load into Geekgroup source to use it`);
     } catch (err) {
       toast(err.message, true);
     } finally {
       document.body.classList.remove('busy');
     }
   };
-  const importFile = async (mode) => {
+  $('#games-import').onclick = async () => {
     const file = $('#games-import-file').value;
     if (!file) return;
-    // Replace throws away artwork and per-person statuses a BGG sync brought
-    // in. Worth one question, and only when there is something to lose.
-    if (mode === 'replace' && library?.meta?.image_count
-      && !confirm(`Replace the library with ${file}? This discards box art and statuses from the last BGG sync. Supplement keeps them.`)) {
-      return;
-    }
     try {
-      await api('games/import', { method: 'POST', body: { file, mode } });
+      await api('games/import', { method: 'POST', body: { file } });
       await loadLibrary();
       refresh();
-      toast(mode === 'supplement'
-        ? `Filled in ${plural(library?.meta?.supplemented_count || 0, 'game', 'games')} from ${file}`
-        : 'Collection replaced');
-    } catch (err) {
-      toast(err.message, true);
-    }
-  };
-  $('#games-supplement').onclick = () => importFile('supplement');
-  $('#games-import').onclick = () => importFile('replace');
-  $('#collection-rebuild').onclick = async () => {
-    try {
-      await api('games/rebuild', { method: 'POST' });
-      await loadLibrary();
-      toast('Library rebuilt from the last sync');
+      toast(`Loaded ${file} into the Geekgroup source and updated the collection`);
     } catch (err) {
       toast(err.message, true);
     }

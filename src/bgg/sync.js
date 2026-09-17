@@ -1,4 +1,5 @@
-/* Sync orchestration: fetch -> archive raw -> normalize -> write games.json.
+/* Sync orchestration: fetch -> archive raw -> parse -> write that kind's source
+ * -> compile the collection.
  *
  * The only stateful piece of the BGG stack. A sync of thirteen pages takes ten
  * seconds or so, which is too long to hold an HTTP request open for and long
@@ -10,11 +11,11 @@ import fs from 'fs';
 import path from 'path';
 import * as db from '../database.js';
 import * as library from '../games.js';
+import * as sources from './sources.js';
 import { normalize } from './normalize.js';
 import { normalizeCsv } from './csv.js';
-import { supplement } from './supplement.js';
 import { fetchAllPages, probeCollection } from './geekgroup.js';
-import { getAppToken, authHeaders, fetchCollections, parseCollectionXml, parseThingParents, mergeExpansionFlag, toLibrary, redact } from './xmlapi.js';
+import { getAppToken, authHeaders, fetchCollections, redact } from './xmlapi.js';
 
 let syncState = {
   status: 'idle', // idle | running | ok | error
@@ -58,12 +59,32 @@ function finish(error = null) {
   };
 }
 
-// Shared tail of both paths: archive what we were given, then rebuild.
-function rebuild(pages, source) {
-  library.archiveRaw(pages);
-  const payload = normalize(pages, db.getAllPlayers(), { source });
-  library.writeLibrary(payload);
-  return payload;
+/**
+ * Every successful download ends here: its own source file, then a fresh
+ * collection. Only the source of this kind is written -- the other one is read,
+ * never replaced -- so no sync can cost another source its data.
+ */
+function landSource(kind, lib, meta) {
+  const players = db.getAllPlayers();
+  const written = sources.writeSource(kind, lib, meta);
+  sources.compileCollection(players);
+  return written;
+}
+
+/** Update collection / Refresh: recompile from whatever the sources hold now. */
+export function compileNow() {
+  return sources.compileCollection(db.getAllPlayers());
+}
+
+/**
+ * Geekgroup page bodies -> archive -> Geekgroup source -> collection. Shared by
+ * the live crawl and by importing a saved .json dump, which are the same data
+ * arriving two ways.
+ */
+export function applyGeekgroupPages(pages, { origin = 'sync', importFile = null, date = new Date() } = {}) {
+  const runDir = library.archiveRaw(pages, date);
+  const lib = normalize(pages, db.getAllPlayers(), { source: 'geekgroup', syncedAt: date });
+  return landSource('geekgroup', lib, { origin, importFile, run: path.basename(runDir), fetchedAt: date });
 }
 
 // -------------------------------------------------------------
@@ -112,10 +133,11 @@ export function startSync() {
           syncState = { ...syncState, page, pages: total };
         }
       });
-      rebuild(pages, 'geekgroup');
+      applyGeekgroupPages(pages, { origin: 'sync' });
       finish();
     } catch (err) {
       console.error('❌ Collection sync failed:', err.message);
+      sources.recordError('geekgroup', err.message);
       finish(err);
     }
   })();
@@ -147,13 +169,16 @@ export function startBggSync() {
           syncState = { ...syncState, page, pages: total };
         }
       });
-      library.archiveRawFiles(result.xmlFiles);
-      library.writeLibrary(result.library);
+      const date = new Date();
+      const runDir = library.archiveRawFiles(result.xmlFiles, date);
+      landSource('bgg', result.library, { origin: 'sync', run: path.basename(runDir), fetchedAt: date });
       syncState = { ...syncState, page: result.xmlFiles.length, pages: result.xmlFiles.length };
       finish();
     } catch (err) {
-      console.error('❌ BGG XML API sync failed:', redact(err.message));
-      finish(new Error(redact(err.message)));
+      const message = redact(err.message);
+      console.error('❌ BGG XML API sync failed:', message);
+      sources.recordError('bgg', message);
+      finish(new Error(message));
     }
   })();
 
@@ -248,142 +273,76 @@ function resolveImport(filename) {
   }
 }
 
-// Parse an import file into a library payload, without deciding what to do
-// with it. Both import modes need exactly this and differ only afterwards.
-function libraryFromImport(name, text, source) {
-  if (name.toLowerCase().endsWith('.csv')) {
-    return { payload: normalizeCsv(text, db.getAllPlayers(), { source }), pages: 1, text };
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (err) {
-    throw new Error(`"${name}" is not valid JSON.`, { cause: err });
-  }
-  const pages = Array.isArray(parsed) ? parsed : [parsed];
-  if (!pages.some(p => Array.isArray(p?.collection))) {
-    throw new Error(`"${name}" does not look like a Geekgroup collection dump.`);
-  }
-  return {
-    payload: normalize(pages, db.getAllPlayers(), { source }),
-    pages: pages.length,
-    rawPages: pages
-  };
-}
-
 /**
- * Rebuild the library from a dump sitting in data/bgg-import/. Synchronous --
- * it is a file read, not a crawl.
+ * Load the Geekgroup source from a file in data/bgg-import/ -- the same data a
+ * live Geekgroup sync fetches, for when there is no signed-in session to
+ * capture. It replaces that source's last download and recompiles.
+ * Synchronous: a file read, not a crawl.
  *
  * A .json file may be a single page body or an array of them; a multi-page
  * capture saved as one file is the obvious thing for someone to do.
- *
- * Two modes, because a Geekgroup dump is useful in two different ways:
- *
- *   'replace'    the dump becomes the library. What this has always done, and
- *                the right answer when Geekgroup is the only source there is.
- *   'supplement' the dump fills the holes in the library already on disk --
- *                weight, best/recommended players, value, the group rating --
- *                and touches nothing else. The right answer once a BGG sync
- *                has supplied artwork and real per-person ownership.
- *
- * A supplement deliberately does not archive into data/bgg-raw/. That archive
- * is what rebuildFromArchive() replays, and writing a Geekgroup run into it
- * would leave the next Rebuild reconstructing the library from the supplement
- * rather than from the BGG sync it was supplementing. The file stays in
- * data/bgg-import/, which is durable on its own.
  */
-export function importFromFile(filename, { mode = 'replace' } = {}) {
+export function importFromFile(filename) {
   const { name, text } = resolveImport(filename);
-  const supplementing = mode === 'supplement';
 
-  begin(supplementing ? 'supplement' : 'import');
+  begin('import');
   try {
-    const isCsv = name.toLowerCase().endsWith('.csv');
-    // As the library, a dump is labelled by how it arrived ("imported"). As a
-    // supplement it is labelled by what it is, since that is what the panel
-    // reports it as: gaps filled from Geekgroup, or from its CSV export.
-    const source = isCsv ? 'csv' : (supplementing ? 'geekgroup' : 'import');
-    const { payload: parsedLibrary, pages, text: csvText, rawPages } = libraryFromImport(name, text, source);
+    const date = new Date();
+    let written;
+    let pages = 1;
 
-    let payload;
-    if (supplementing) {
-      const current = library.readLibrary();
-      if (!(current.games || []).length) {
-        throw new Error('There is no library to supplement yet. Sync from BoardGameGeek first, or import this file instead.');
-      }
-      payload = supplement(current, parsedLibrary);
-      library.writeLibrary(payload);
+    if (name.toLowerCase().endsWith('.csv')) {
+      const lib = normalizeCsv(text, db.getAllPlayers(), { source: 'geekgroup', syncedAt: date });
+      const runDir = library.archiveRawText(text, 'csv', date);
+      written = landSource('geekgroup', lib, {
+        origin: 'import', importFile: name, run: path.basename(runDir), fetchedAt: date
+      });
     } else {
-      if (csvText !== undefined) library.archiveRawText(csvText, 'csv');
-      else library.archiveRaw(rawPages || []);
-      payload = library.writeLibrary(parsedLibrary);
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        throw new Error(`"${name}" is not valid JSON.`, { cause: err });
+      }
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      if (!list.some(p => Array.isArray(p?.collection))) {
+        throw new Error(`"${name}" does not look like a Geekgroup collection dump.`);
+      }
+      pages = list.length;
+      written = applyGeekgroupPages(list, { origin: 'import', importFile: name, date });
     }
 
     syncState = { ...syncState, page: pages, pages };
     finish();
-    return payload;
+    return written;
   } catch (err) {
     finish(err);
     throw err;
   }
 }
 
+const KIND_LABEL = { bgg: 'BGG', geekgroup: 'Geekgroup' };
+
 /**
- * Re-run normalization over the newest archived raw run, without refetching.
- * The reason the archive exists: surfacing a field we skipped, or picking up a
- * newly linked BGG account in the group average, costs a re-parse.
+ * Re-read last download: rebuild one source from its newest archived run,
+ * without the network, then recompile. What to press after a parser change --
+ * artwork, say -- so the fix reaches data already downloaded.
+ *
+ * Dated by the run, not by now. Re-parsing a ten-day-old download must not let
+ * it outrank a two-day-old one from the other source.
  */
-export function rebuildFromArchive() {
-  const runs = library.listRawRuns();
-  if (!runs.length) throw new Error('No archived sync to rebuild from.');
+export function rereadSource(kind) {
+  if (!sources.KINDS.includes(kind)) throw new Error(`Unknown source "${kind}". Expected bgg or geekgroup.`);
+  const run = library.listRawRuns(kind)[0];
+  if (!run) throw new Error(`No archived ${KIND_LABEL[kind]} download to re-read. Sync it first.`);
 
-  const { rawDir } = library.getPaths();
-  const runDir = path.join(rawDir, runs[0]);
-  const files = fs.readdirSync(runDir).sort();
-  const source = library.readLibrary().source || 'geekgroup';
-
-  const collectionXml = files.filter(f => /^collection-.*\.xml$/i.test(f));
-  if (collectionXml.length) {
-    const expansionByUser = new Map();
-    for (const name of files.filter(f => /^expansions-.*\.xml$/i.test(f))) {
-      const m = name.match(/^expansions-(\d+)-/i);
-      const xml = fs.readFileSync(path.join(runDir, name), 'utf-8');
-      expansionByUser.set(m ? Number(m[1]) : 0, parseCollectionXml(xml));
-    }
-    const collections = collectionXml.map(name => {
-      const m = name.match(/^collection-(\d+)-(.+)\.xml$/i);
-      const xml = fs.readFileSync(path.join(runDir, name), 'utf-8');
-      const userId = m ? Number(m[1]) : 0;
-      return {
-        userId,
-        username: m ? m[2] : '',
-        items: mergeExpansionFlag(parseCollectionXml(xml), expansionByUser.get(userId) || [])
-      };
-    });
-    const parents = new Map();
-    for (const name of files.filter(f => /^things-.*\.xml$/i.test(f))) {
-      for (const [child, parent] of parseThingParents(fs.readFileSync(path.join(runDir, name), 'utf-8'))) {
-        parents.set(child, parent);
-      }
-    }
-    const payload = toLibrary(collections, db.getAllPlayers(), { parents, source: 'bgg' });
-    library.writeLibrary(payload);
-    return payload;
-  }
-
-  // A CSV run archives one file; a JSON run archives one per page.
-  const csv = files.find(f => f.endsWith('.csv'));
-  const payload = csv
-    ? normalizeCsv(fs.readFileSync(path.join(runDir, csv), 'utf-8'), db.getAllPlayers(), { source })
-    : normalize(
-      files.filter(f => f.endsWith('.json'))
-        .map(f => JSON.parse(fs.readFileSync(path.join(runDir, f), 'utf-8'))),
-      db.getAllPlayers(),
-      { source }
-    );
-
-  library.writeLibrary(payload);
-  return payload;
+  const previous = sources.readSource(kind);
+  const lib = sources.parseRun(kind, run, db.getAllPlayers());
+  return landSource(kind, lib, {
+    origin: 'reread',
+    // An import stays attributed to its file across a re-read of the same run.
+    importFile: previous?.run === run ? previous.import_file : null,
+    run,
+    fetchedAt: library.stampToIso(run) || new Date()
+  });
 }

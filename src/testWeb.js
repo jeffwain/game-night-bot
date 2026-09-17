@@ -78,8 +78,8 @@ try {
   assert.ok(gamesTab.includes('id="games-expansions"'), 'Show expansions is a checkbox');
   assert.match(gamesTab, /Show expansions/);
   assert.ok(gamesTab.includes('id="games-statuses"'), 'the status chips have a home on the Games tab');
-  assert.ok(gamesTab.includes('id="games-update"'), 'the Games tab offers Update collection');
   assert.ok(gamesTab.includes('id="games-upload"'), 'the import card can take a file from the browser');
+  assert.ok(!gamesTab.includes('id="refresh"'), 'the page header no longer has its own Refresh');
 
   // Import moved off the Games tab, where it sat below a thousand rows, and into
   // the one Settings card that explains the whole process.
@@ -91,15 +91,29 @@ try {
   const settings = section(gamesTab, 'tab-settings');
   assert.ok(!games.includes('id="games-upload"'), 'import is no longer at the bottom of the Games tab');
   assert.ok(settings.includes('id="collection-card"'), 'the collection card is on Settings');
-  for (const id of ['collection-sync-bgg', 'collection-rebuild', 'set-bgg-request', 'bgg-test',
-    'games-import-file', 'games-upload', 'games-supplement', 'games-import']) {
-    const at = gamesTab.indexOf(`id="${id}"`);
-    const card = gamesTab.indexOf('id="collection-card"');
-    const next = gamesTab.indexOf('<div class="card">', card + 1);
-    assert.ok(at > card && at < next, `${id} lives inside the Update collection card`);
+
+  // Games tab header, left to right: Settings, Refresh, then Sync BGG as the primary.
+  const order = ['games-settings', 'games-refresh', 'games-sync-bgg'].map(id => games.indexOf(`id="${id}"`));
+  assert.ok(order.every(i => i > 0), 'all three header buttons are on the Games tab');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'in the order Settings, Refresh, Sync BGG');
+  assert.match(games, /class="btn sm primary" id="games-sync-bgg"/, 'Sync BGG is the primary');
+
+  // The card's four sections, in the order they are used: two downloads, the
+  // file fallback for the second, and the compile they all feed.
+  const card = gamesTab.indexOf('id="collection-card"');
+  const cardEnd = gamesTab.indexOf('<div class="card">', card + 1);
+  const inCard = ['source-bgg', 'collection-sync-bgg', 'source-bgg-reread',
+    'source-geekgroup', 'set-bgg-request', 'bgg-test', 'games-sync', 'source-geekgroup-reread',
+    'games-import-file', 'games-upload', 'games-import',
+    'collection-summary', 'collection-refresh'].map(id => [id, gamesTab.indexOf(`id="${id}"`)]);
+  for (const [id, at] of inCard) {
+    assert.ok(at > card && at < cardEnd, `${id} lives inside the collection card`);
   }
-  assert.ok(gamesTab.indexOf('collection-sync-bgg') < gamesTab.indexOf('games-supplement'),
-    'the card puts the BGG sync before the Geekgroup supplement, in the order you do them');
+  const positions = inCard.map(([, at]) => at);
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'the sections run BGG, Geekgroup, dump, compile');
+  for (const gone of ['games-update', 'games-supplement', 'collection-rebuild']) {
+    assert.ok(!gamesTab.includes(`id="${gone}"`), `${gone} is gone`);
+  }
   assert.equal((await req('GET', '/not-an-asset.js')).status, 404, 'the asset allowlist stays closed');
   ok('the panel loads as an ES module and its shared scorer resolves');
 
@@ -584,64 +598,46 @@ try {
   assert.ok(clash.json.error.includes('already linked to Ada'), clash.json.error);
   ok('a BGG account links to exactly one player');
 
-  assert.equal((await req('POST', '/api/games/rebuild')).status, 200);
+  assert.equal((await req('POST', '/api/games/compile')).status, 200);
   lib = (await req('GET', '/api/games')).json;
   const relinked = lib.games.find(g => g.id === 13);
   assert.equal(relinked.rating.average, 7, 'with Ada and Grace linked, the average is theirs alone: (6.0 + 8.0) / 2');
   assert.equal(relinked.rating.bgg_average, 7.1, 'the BGG average is untouched by who we linked');
   assert.equal(lib.users.find(u => u.id === 501).discord, null, 'an unlinked Discord stays null');
-  ok('linking a player narrows the group average to us, without refetching');
+  assert.deepEqual(lib.users.map(u => u.id).sort(), [501, 502], 'the collection lists linked players only');
+  assert.ok(lib.link_candidates.some(u => u.id === 503),
+    'but Alan, unlinked, is still offered for linking');
+  ok('linking a player narrows the collection to us, without refetching');
 
   const unlinked = await req('PATCH', `/api/players/${grace.id}`, { bgg_user_id: null });
   assert.equal(unlinked.json.players.find(p => p.id === grace.id).bgg_user_id, null);
   ok('a BGG link can be cleared again');
 
-  // Supplementing: a BGG library already on disk, a Geekgroup dump filling its
-  // gaps. The BGG side carries artwork and ownership the dump disagrees with.
-  const bggShaped = {
-    synced_at: '2026-09-15T02:00:00.000Z',
-    source: 'bgg',
-    users: [bggUser(501, 'ada', 'Ada Lovelace')],
-    games: [{
-      id: 13, name: 'Catan', original_name: 'Catan', published: 1995, is_expansion: false,
-      image: 'https://cf.geekdo-images.com/catan.jpg', thumbnail: 'https://cf.geekdo-images.com/catan-small.jpg',
-      status: { ...statuses([501]), prev_owned: [888] }, owner_count: 1,
-      rating: { average: 9, bgg_average: 7.14, group_average: null, rating_count: 1, group_votes: 0, users: { 501: 9 } },
-      plays: { last_play: null, total_plays: 0, users: {} },
-      details: { players_min: 3, players_max: 4, players_best: [], players_recommended: [],
-        time_min: 60, time_max: 120, weight: null, rank: 400, value: null },
-      expansions: []
-    }]
-  };
-  fs.writeFileSync(`${DIR}/games.json`, JSON.stringify(bggShaped));
-
-  const badMode = await req('POST', '/api/games/import', { file: 'dump.json', mode: 'merge' });
-  assert.equal(badMode.status, 400, 'an unknown import mode is refused');
-  assert.match(badMode.json.error, /replace|supplement/);
-
-  assert.equal((await req('POST', '/api/games/import', { file: 'dump.json', mode: 'supplement' })).status, 200);
+  // Each download writes only its own source; the collection is compiled from
+  // both. An import is Geekgroup data, so it must never create or touch BGG's.
   lib = (await req('GET', '/api/games')).json;
-  const supplemented = lib.games.find(g => g.id === 13);
-  assert.equal(lib.games.length, 1, 'supplementing adds no rows from the dump');
-  assert.equal(lib.meta.source, 'bgg', 'the library is still the BGG sync');
-  assert.equal(lib.meta.supplement_source, 'geekgroup');
-  assert.equal(lib.meta.supplemented_count, 1);
-  assert.equal(lib.meta.image_count, 1, 'meta counts the games with artwork');
-  assert.equal(supplemented.image, 'https://cf.geekdo-images.com/catan.jpg', 'artwork survives a supplement');
-  assert.deepEqual(supplemented.status.own, [501], "ownership is BGG's, not the dump's [501, 502]");
-  assert.deepEqual(supplemented.status.prev_owned, [888], 'every other status is left alone too');
-  assert.equal(supplemented.rating.average, 9, 'our average is not recomputed from the dump');
-  assert.equal(supplemented.rating.group_average, 6.4, 'the group rating comes from Geekgroup');
-  ok('a Geekgroup dump supplements a BGG library without replacing what BGG owns');
+  assert.equal(lib.sources.bgg, null, 'no BGG sync has run, so there is no BGG source');
+  assert.equal(lib.sources.geekgroup.origin, 'import', 'the dump landed in the Geekgroup source');
+  assert.equal(lib.sources.geekgroup.import_file, 'dump.json');
+  assert.equal(lib.sources.geekgroup.stats.games, 2);
+  assert.equal(lib.sources.geekgroup.users, undefined, 'source meta carries no bulk');
+  assert.equal(lib.meta.source, 'compiled', 'what the Games tab reads is the compiled collection');
+  assert.ok(lib.meta.sources.geekgroup.fetched_at, 'and it records which download it was built from');
+  assert.ok(!fs.existsSync(`${DIR}/sources/bgg.json`), 'importing wrote no BGG source file');
+  ok('an import writes the Geekgroup source only, and the collection follows');
 
-  fs.writeFileSync(`${DIR}/games.json`, JSON.stringify({ synced_at: null, source: null, users: [], games: [] }));
-  const nothing = await req('POST', '/api/games/import', { file: 'dump.json', mode: 'supplement' });
-  assert.equal(nothing.status, 400, 'there is nothing to supplement before a first sync');
-  assert.match(nothing.json.error, /no library to supplement/i);
-  ok('supplementing an empty library says so instead of writing a blank one');
-
-  // Put the replace-mode library back for the tests below.
-  assert.equal((await req('POST', '/api/games/import', { file: 'dump.json' })).status, 200);
+  assert.equal((await req('POST', '/api/games/rebuild')).status, 404, 'rebuild is gone; compile replaced it');
+  const badMode = await req('POST', '/api/games/sources/everything/reread');
+  assert.equal(badMode.status, 400);
+  assert.match(badMode.json.error, /Unknown source/);
+  const noRun = await req('POST', '/api/games/sources/bgg/reread');
+  assert.equal(noRun.status, 400, 'there is no BGG download to re-read');
+  assert.match(noRun.json.error, /No archived BGG download/);
+  const reread = await req('POST', '/api/games/sources/geekgroup/reread');
+  assert.equal(reread.status, 200);
+  assert.equal(reread.json.sources.geekgroup.origin, 'reread');
+  assert.equal(reread.json.sources.geekgroup.import_file, 'dump.json', 'a re-read keeps crediting the file');
+  ok('re-read rebuilds one source from its archive, and refuses what it cannot re-read');
 
   // Sync is configured entirely through settings, and refuses to run unconfigured.
   const unconfigured = await req('POST', '/api/games/sync');
@@ -841,7 +837,8 @@ try {
 
   assert.equal((await req('POST', '/api/games/import', { file: 'export.csv' })).status, 200);
   const csvLib = (await req('GET', '/api/games')).json;
-  assert.equal(csvLib.meta.source, 'csv', 'the library records which source built it');
+  assert.equal(csvLib.meta.source, 'compiled', 'the collection is compiled whatever fed it');
+  assert.equal(csvLib.sources.geekgroup.import_file, 'export.csv', 'the source records the file');
   assert.equal(csvLib.games.length, 3, 'expansions are flat rows: the CSV carries no parent link');
 
   const csvCatan = csvLib.games.find(g => g.id === 13);
@@ -859,17 +856,23 @@ try {
   assert.equal(csvLib.games.find(g => g.id === 21).details.rank, null, '"-" is not zero');
   ok('a CSV export imports, with its per-person gaps reported rather than faked');
 
-  // Rebuild reads whatever the last run archived; a CSV run is one file, not pages.
-  assert.equal((await req('POST', '/api/games/rebuild')).status, 200);
+  // Re-read replays the newest Geekgroup run; a CSV run is one file, not pages.
+  assert.equal((await req('POST', '/api/games/sources/geekgroup/reread')).status, 200);
   assert.equal((await req('GET', '/api/games')).json.games.length, 3,
-    'rebuilding a CSV-sourced library does not empty it');
-  ok('rebuild works against a CSV archive as well as a JSON one');
+    're-reading a CSV-sourced library does not empty it');
+  ok('re-read works against a CSV archive as well as a JSON one');
 
-  // Back to the richer source, which must fully replace the thinner one.
+  // Back to the richer file, which fully replaces the thinner one in the
+  // Geekgroup source. Only Ada is linked by now (Grace was unlinked above), so
+  // the collection is hers: Grace drops out of Catan's owners, and Chess --
+  // which only Alan, never linked, owns -- is left out altogether. The CSV could
+  // not name anyone, which is why all three of its games stayed.
   await req('POST', '/api/games/import', { file: 'dump.json' });
   const back = (await req('GET', '/api/games')).json;
-  assert.equal(back.games.length, 2, 'the JSON import replaces the CSV library outright');
-  assert.deepEqual(back.games.find(g => g.id === 13).status.own, [501, 502], 'named owners are back');
+  assert.deepEqual(back.sources.geekgroup.stats.games, 2, 'the JSON file replaced the CSV in the source');
+  assert.deepEqual(back.games.map(g => g.id), [13], 'the collection keeps only games a linked player has');
+  assert.deepEqual(back.games.find(g => g.id === 13).status.own, [501], 'named owners are back, linked ones only');
+  assert.ok(back.link_candidates.some(u => u.id === 503), 'Alan is still there to link');
   const backDetails = back.games.find(g => g.id === 13).details;
   assert.equal(backDetails.players_min, 3, 'the JSON path fills in the same details the CSV does');
   assert.deepEqual(backDetails.players_best, [4], 'including the community best-player vote');
@@ -881,7 +884,7 @@ try {
   assert.ok(!JSON.parse(fs.readFileSync(`${DIR}/db.json`, 'utf-8')).games, 'db.json stays free of the library');
   assert.ok(fs.existsSync(`${DIR}/games.json`), 'the library has its own file');
 
-  // Four imports have run by now; the archive keeps the newest three.
+  // Every import so far was Geekgroup data; the archive keeps the newest three per source.
   const runs = fs.readdirSync(`${DIR}/bgg-raw`).sort();
   assert.equal(runs.length, 3, 'the raw archive is capped rather than growing forever');
   const archived = runs.flatMap(r => fs.readdirSync(`${DIR}/bgg-raw/${r}`));

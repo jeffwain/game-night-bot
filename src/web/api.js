@@ -1,6 +1,7 @@
 import * as db from '../database.js';
 import * as library from '../games.js';
 import * as sync from '../bgg/sync.js';
+import * as sources from '../bgg/sources.js';
 import { parseCurl, describeRequest } from '../bgg/curl.js';
 import { lookupUser, redact as redactBgg } from '../bgg/xmlapi.js';
 import { today, resolveReminderConfig } from '../config.js';
@@ -426,12 +427,22 @@ async function dispatch({ method, segments, body, deps }) {
   // The library answers with its own shape rather than the whole state: it is
   // large, it changes only on sync, and every other tab is unaffected by it.
   if (head === 'games') {
+    // Every write below answers with the same summary, so the panel can redraw
+    // the Settings verification panels without a second round trip.
+    const summary = () => ({
+      meta: library.getGamesMeta(),
+      sync: sync.getSyncStatus(),
+      sources: sources.allSourceMeta()
+    });
+
     if (method === 'GET' && rest.length === 0) {
       return {
-        meta: library.getGamesMeta(),
-        sync: sync.getSyncStatus(),
+        ...summary(),
         imports: sync.listImportFiles(),
         users: library.getGamesUsers(),
+        // The compiled users list holds linked players only; the "link a BGG
+        // account" picker needs everyone the sources know about.
+        link_candidates: sources.linkCandidates(),
         games: library.getGames()
       };
     }
@@ -470,30 +481,36 @@ async function dispatch({ method, segments, body, deps }) {
       }
     }
 
-    // mode 'supplement' fills the current library's gaps from the dump;
-    // 'replace' (the default) makes the dump the library.
+    // Load the Geekgroup source from a saved dump, then recompile.
     if (method === 'POST' && rest[0] === 'import' && rest.length === 1) {
       const file = String(body.file ?? '').trim();
-      const mode = String(body.mode ?? 'replace');
       if (!file) throw badRequest('An import filename is required.');
-      if (mode !== 'replace' && mode !== 'supplement') {
-        throw badRequest('Import mode must be "replace" or "supplement".');
-      }
       if (sync.isSyncing()) throw badRequest('A sync is already running.');
       try {
-        sync.importFromFile(file, { mode });
+        sync.importFromFile(file);
       } catch (err) {
         throw badRequest(err.message);
       }
-      return { meta: library.getGamesMeta(), sync: sync.getSyncStatus() };
+      return summary();
     }
 
-    // Re-normalize the newest archived pages -- what you want after linking a
-    // player to a BGG account, since that changes whose ratings count.
-    if (method === 'POST' && rest[0] === 'rebuild' && rest.length === 1) {
+    // Re-read one source from its newest archived run, then recompile.
+    if (method === 'POST' && rest[0] === 'sources' && rest[2] === 'reread' && rest.length === 3) {
       if (sync.isSyncing()) throw badRequest('A sync is already running.');
-      sync.rebuildFromArchive();
-      return { meta: library.getGamesMeta(), sync: sync.getSyncStatus() };
+      try {
+        sync.rereadSource(rest[1]);
+      } catch (err) {
+        throw badRequest(err.message);
+      }
+      return summary();
+    }
+
+    // Update collection / Refresh. Also what the Players tab calls after a
+    // link changes, since that changes whose games and ratings count.
+    if (method === 'POST' && rest[0] === 'compile' && rest.length === 1) {
+      if (sync.isSyncing()) throw badRequest('A sync is already running.');
+      sync.compileNow();
+      return summary();
     }
   }
 

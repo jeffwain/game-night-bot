@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleApi, buildPublicSnapshot } from './api.js';
+import * as db from '../database.js';
+import * as sources from '../bgg/sources.js';
 
 // A dependency-free control panel for the bot, served by the same process.
 //
@@ -253,7 +255,25 @@ async function route(req, res, deps) {
 // LIFECYCLE
 // -------------------------------------------------------------
 
+// Libraries from before per-source files are rebuilt from their raw downloads
+// once, here, rather than on the first request that happens to read one. Never
+// fatal: the panel is more use running with an old collection than not at all.
+function migrateCollection() {
+  try {
+    const result = sources.migrate(db.getAllPlayers());
+    if (result.migrated) {
+      console.log(`🎲 Rebuilt collection sources from the raw archive: ${result.sources.join(', ')}.`);
+    }
+  } catch (err) {
+    console.error('❌ Collection source migration failed:', err.message);
+  }
+}
+
 export function startWebServer(deps = {}) {
+  // Before the port check: Discord's /games reads the collection whether or
+  // not the panel is served.
+  migrateCollection();
+
   const port = Number(process.env.WEB_PORT ?? 8120);
   if (!port) {
     console.log('🌐 Web control panel disabled (WEB_PORT=0).');
