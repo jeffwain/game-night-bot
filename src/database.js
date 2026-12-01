@@ -1055,6 +1055,31 @@ export function setRsvp(gameId, discordUserId, status) {
   };
 }
 
+// Where a night's RSVP post ('rsvp') or day-before summary ('summary') lives,
+// so a click on one can update the other, the summary can link to the RSVP
+// post, and both can be closed once the night is over. Stamped with the date:
+// a night that moves gets new posts, and the old ones show the wrong day.
+export function setPost(gameId, kind, message) {
+  const db = readDb();
+  const entry = db.schedule.find(s => s.id === Number(gameId));
+  if (!entry) return;
+  entry[`${kind}_post`] = {
+    url: message.url,
+    channel_id: message.channelId,
+    message_id: message.id,
+    game_date: entry.game_date
+  };
+  writeDbSync(db);
+}
+
+export function clearPost(gameId, kind) {
+  const db = readDb();
+  const entry = db.schedule.find(s => s.id === Number(gameId));
+  if (!entry || !entry[`${kind}_post`]) return;
+  delete entry[`${kind}_post`];
+  writeDbSync(db);
+}
+
 export function markSummarySent(gameId) {
   const db = readDb();
   const entry = db.schedule.find(s => s.id === Number(gameId));

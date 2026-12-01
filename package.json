@@ -21,7 +21,8 @@
     "release:check": "node scripts/release-preflight.js",
     "release:doctor": "node scripts/release-doctor.js",
     "preversion": "node scripts/release-preflight.js && npm run lint && npm test",
-    "postversion": "git push --follow-tags && node scripts/release-posted.js"
+    "postversion": "git push --follow-tags && node scripts/release-posted.js",
+    "verify": "npm run lint && npm test"
   },
   "dependencies": {
     "discord.js": "^14.17.3",

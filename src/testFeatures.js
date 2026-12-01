@@ -256,23 +256,30 @@ assert.ok(janFirst >= todayIso, 'a bare M/D must never resolve into the past');
 assert.equal(parseAndNormalizeDate('12/31').slice(5), '12-31');
 ok('bare M/D rolls forward instead of landing in the past (or in the year 2001)');
 
-// formatRsvpSummaryText: eight branches of natural-language assembly.
+// formatRsvpSummaryText: one line per answer, covering the whole rotation.
 assert.equal(formatRsvpSummaryText({}), 'No RSVPs yet.');
-assert.equal(formatRsvpSummaryText({ a: 'going' }), "Everyone's in.");
-assert.equal(formatRsvpSummaryText({ a: 'going', b: 'going' }), "Everyone's in.");
-assert.match(
-  formatRsvpSummaryText({ a: 'going' }, ['a', 'b']),
-  /is in.*Still waiting on.*<@b>/
+assert.equal(formatRsvpSummaryText({}, ['a', 'b']), '⏳ **No reply yet:** <@a>, <@b>');
+assert.equal(
+  formatRsvpSummaryText({ b: 'tentative', d: 'out', e: 'going' }, ['a', 'b', 'c', 'd'], 'a'),
+  [
+    '✅ **In:** <@a>, <@e>',
+    '🤔 **Maybe:** <@b>',
+    '❌ **Out:** <@d>',
+    '⏳ **No reply yet:** <@c>'
+  ].join('\n'),
+  'host counts as in, roster order holds, a non-roster clicker is listed after the roster'
 );
-assert.equal(formatRsvpSummaryText({ a: 'going', b: 'going' }, ['a', 'b']), "Everyone's in.");
-assert.match(formatRsvpSummaryText({ a: 'out' }), /is out/);
-assert.match(formatRsvpSummaryText({ a: 'out', b: 'out' }), /are out/);
-assert.match(formatRsvpSummaryText({ a: 'going', b: 'tentative' }), /is a maybe/);
-assert.match(formatRsvpSummaryText({ a: 'going', b: 'out', c: 'out' }), /Only .* is in/);
-for (const rsvps of [{}, { a: 'going' }, { a: 'out', b: 'tentative', c: 'going' }]) {
-  assert.equal(typeof formatRsvpSummaryText(rsvps), 'string');
-}
-ok('formatRsvpSummaryText covers singular/plural and every in/maybe/out mix');
+assert.equal(
+  formatRsvpSummaryText({ b: 'going' }, ['a', 'b'], 'a'),
+  '✅ **In:** <@a>, <@b>',
+  'a full house names everyone instead of collapsing to "Everyone\'s in."'
+);
+assert.equal(
+  formatRsvpSummaryText({ a: 'out' }, ['a', 'b'], 'a'),
+  '❌ **Out:** <@a>\n⏳ **No reply yet:** <@b>',
+  'a host who said out stays out'
+);
+ok('formatRsvpSummaryText lists the whole rotation by answer, host in by default');
 
 // setEntryDate: moving an entry onto an occupied date ripples the others
 // forward. The loop has a 1000-iteration guard; verify it terminates cleanly
@@ -655,6 +662,149 @@ g = fakeGames('nothing-like-this', null);
 await cmdGames(g.interaction);
 assert.match(g.embed.title, /^Nothing matching/, 'an empty result says so rather than erroring');
 ok('/games replies with an embed, and names its own defaults');
+
+// ---------- RSVP POST -> DAY-BEFORE SUMMARY ----------
+console.log('\nRSVP post and the day-before summary');
+const { runUpcomingReminderCheck, runAttendanceSummaryCheck, runRsvpPostSweep } = await import('./scanners.js');
+const { rosterDiscordIdsForRsvp, buildRsvpEmbed, buildRsvpButtons, buildSummaryEmbed } = await import('./rsvp.js');
+const { formatDateBeautiful } = await import('./format.js');
+
+// A stand-in for one Discord channel. Keeps every message, and applies edits
+// to it, so a test can read back what a post looks like after a click.
+function fakeDiscord() {
+  const posts = [];
+  const toState = (p) => typeof p === 'string' ? { content: p } : Object.fromEntries(
+    Object.entries({
+      content: p.content,
+      embeds: p.embeds?.map(e => e.data ?? e),
+      components: p.components?.map(c => c.toJSON?.() ?? c)
+    }).filter(([, v]) => v !== undefined)
+  );
+  const channel = {
+    isTextBased: () => true,
+    send: async (payload) => {
+      const id = String(posts.length + 1);
+      const msg = {
+        id,
+        channelId: '999',
+        url: `https://discord.com/channels/1/999/${id}`,
+        content: '',
+        embeds: [],
+        components: [],
+        ...toState(payload),
+        edit: async (p) => Object.assign(msg, toState(p))
+      };
+      posts.push(msg);
+      return msg;
+    },
+    messages: {
+      fetch: async (id) => posts.find(m => m.id === id)
+        ?? Promise.reject(Object.assign(new Error('Unknown Message'), { code: 10008 }))
+    }
+  };
+  return {
+    posts,
+    channel,
+    channels: { fetch: async () => channel },
+    users: { fetch: async () => ({ send: async () => ({}) }) }
+  };
+}
+const entryOn = (date) => db.getSchedule().find(s => s.status === 'pending' && s.game_date === date);
+const hostPlayer = db.getAllPlayers().find(p => p.discord_id === '1');
+const guest = rosterDiscordIdsForRsvp().find(id => id !== '1');
+assert.ok(hostPlayer && guest, 'these tests need the host and one other rotation member');
+
+// Reminder day, both channel settings pointing at the same channel.
+db.clearPendingSchedule();
+db.createSchedule([{ player_id: hostPlayer.id, game_date: today(3) }]);
+let discord = fakeDiscord();
+await runUpcomingReminderCheck(discord);
+assert.equal(discord.posts.length, 1, 'reminder line and RSVP box share one post');
+const reminderPost = discord.posts[0];
+assert.match(reminderPost.content, /Game night reminder!.*<@1>/);
+assert.equal(reminderPost.embeds[0].title, `Game night RSVP · ${formatDateBeautiful(today(3))}`);
+assert.equal(reminderPost.embeds[0].timestamp, undefined, 'no timestamp that moves on every click');
+assert.equal(reminderPost.components[0].components.length, 3);
+assert.equal(entryOn(today(3)).rsvp_post.message_id, reminderPost.id, 'the post is saved on the night');
+
+// Separate channels still get one post each.
+db.updateSettings('notificationsChannel', '998');
+db.clearPendingSchedule();
+db.createSchedule([{ player_id: hostPlayer.id, game_date: today(3) }]);
+discord = fakeDiscord();
+await runUpcomingReminderCheck(discord);
+assert.equal(discord.posts.length, 2, 'a separate notifications channel still gets its own line');
+assert.equal(discord.posts[1].content, '', 'the RSVP box does not repeat the reminder line');
+db.updateSettings('notificationsChannel', '');
+ok('reminder day is one post when both settings share a channel, with the date in the title');
+
+// Day before: the summary pings who hasn't answered, nudges the host when
+// nobody else is in, carries the buttons, and links to the RSVP post.
+db.clearPendingSchedule();
+db.createSchedule([{ player_id: hostPlayer.id, game_date: today(1) }]);
+let rsvpNight = entryOn(today(1));
+discord = fakeDiscord();
+const rsvpPost = await discord.channel.send({ embeds: [buildRsvpEmbed(rsvpNight)], components: [buildRsvpButtons(rsvpNight.id)] });
+db.setPost(rsvpNight.id, 'rsvp', rsvpPost);
+await runAttendanceSummaryCheck(discord);
+const summaryPost = discord.posts[1];
+assert.match(summaryPost.content, new RegExp(`<@${guest}>.*are you in tomorrow\\?`));
+assert.match(summaryPost.content, /Nobody else is in yet\. <@1>, still on for tomorrow\?/);
+assert.ok(!/<@1>.*are you in/.test(summaryPost.content), 'the host is not asked to RSVP to their own night');
+assert.equal(summaryPost.embeds[0].title, `Game night tomorrow · ${formatDateBeautiful(today(1))}`);
+assert.match(summaryPost.embeds[0].description, /✅ \*\*In:\*\* <@1>/);
+assert.ok(summaryPost.embeds[0].description.includes(`[Original RSVP post](${rsvpPost.url})`));
+assert.equal(summaryPost.components[0].components.length, 3, 'you can answer from the summary');
+assert.equal(entryOn(today(1)).summary_post.message_id, summaryPost.id);
+ok('the day-before summary pings non-responders, nudges a lonely host, and links the RSVP post');
+
+// A click on either post updates both.
+const { __routes: rsvpRoutes } = await import('./interactions.js');
+const click = (status, message, userId) => rsvpRoutes.buttonRoutes.get(`rsvp:${status}`)({
+  deferUpdate: async () => {},
+  editReply: (p) => message.edit(p),
+  message: { id: message.id },
+  user: { id: userId },
+  client: discord
+}, [String(rsvpNight.id)]);
+
+await click('going', summaryPost, guest);
+assert.ok(summaryPost.embeds[0].description.includes(`✅ **In:** <@1>, <@${guest}>`), 'clicked summary updates');
+assert.ok(!summaryPost.content.includes(`<@${guest}>`), 'the nudge stops naming someone who answered');
+assert.ok(!summaryPost.content.includes('Nobody else is in'), 'and the lonely-host line goes once someone is in');
+assert.ok(rsvpPost.embeds[0].description.includes(`<@${guest}>`), 'the RSVP post follows a summary click');
+
+await click('tentative', rsvpPost, guest);
+assert.ok(rsvpPost.embeds[0].description.includes(`🤔 **Maybe:** <@${guest}>`), 'clicked RSVP post updates');
+assert.ok(summaryPost.embeds[0].description.includes(`🤔 **Maybe:** <@${guest}>`), 'the summary follows an RSVP-post click');
+ok('a click on either post updates both');
+
+// A post for a date the night no longer has must not be linked.
+rsvpNight = entryOn(today(1));
+assert.ok(!buildSummaryEmbed({ ...rsvpNight, rsvp_post: { ...rsvpNight.rsvp_post, game_date: today(5) } })
+  .data.description.includes('Original RSVP post'), 'a post for the old date is not linked');
+
+// Nothing closes while the night is still ahead.
+assert.equal((await runRsvpPostSweep(discord)).foundCount, 0, 'open posts for an upcoming night stay open');
+
+// The night moves: both posts lose their buttons and say where it went.
+db.setEntryDate(rsvpNight.id, today(8));
+const sweep = await runRsvpPostSweep(discord);
+assert.equal(sweep.foundCount, 2);
+for (const post of [rsvpPost, summaryPost]) {
+  assert.deepEqual(post.components, [], 'buttons removed');
+  assert.equal(post.embeds[0].footer.text, `This night moved to ${formatDateBeautiful(today(8))}.`);
+}
+assert.equal(summaryPost.content, '', 'the summary stops pinging people about a night that moved');
+rsvpNight = db.getSchedule().find(s => s.id === rsvpNight.id);
+assert.ok(!rsvpNight.rsvp_post && !rsvpNight.summary_post, 'closed posts are forgotten');
+
+// A post someone deleted is forgotten instead of retried forever.
+db.setPost(rsvpNight.id, 'rsvp', { id: 'deleted', channelId: '999', url: 'x' });
+db.setEntryDate(rsvpNight.id, today(9));
+assert.equal((await runRsvpPostSweep(discord)).foundCount, 1);
+assert.ok(!db.getSchedule().find(s => s.id === rsvpNight.id).rsvp_post);
+ok('posts close when their night moves, and a deleted post is not retried');
 
 console.log(`\n\u2705 ALL FEATURE TESTS PASSED (${pass} checks) \u2705`);
 fs.rmSync(DIR, { recursive: true, force: true });

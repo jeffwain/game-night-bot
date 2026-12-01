@@ -78,8 +78,10 @@ Names and dates autocomplete. Dates also accept `today`, `tomorrow`, or `8/11`.
 ## On its own
 
 - **3 days before:** RSVP post. The host gets a DM to swap, bow out, or leave the rotation.
-- **1 day before:** Unclaimed nights are called off; then the attendance summary posts.
-- **The next morning:** The host is asked whether it happened.
+- **1 day before:** Unclaimed nights are called off; then the attendance summary posts,
+  pinging anyone who hasn't answered. It has the same RSVP buttons, and the two posts stay in sync.
+- **The next morning:** The host is asked whether it happened, and the RSVP buttons come off.
+  They also come off right away if the night moves or is called off.
 
 Scans run hourly, but nothing is sent before your reminder time.
 

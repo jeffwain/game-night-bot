@@ -2,7 +2,7 @@ import { Client, GatewayIntentBits, Partials, REST, Routes, MessageFlags } from 
 import dotenv from 'dotenv';
 import fs from 'fs';
 import { commands, handleCommand, handleAutocomplete } from './commands/index.js';
-import { runDmCheck, runAttendanceSummaryCheck, runUnclaimedGameCheck } from './scanners.js';
+import { runDmCheck, runAttendanceSummaryCheck, runUnclaimedGameCheck, runRsvpPostSweep } from './scanners.js';
 import {
   handleButtonInteraction,
   handleSelectInteraction,
@@ -183,6 +183,14 @@ client.once('ready', async () => {
       console.error('❌ Error running initial unclaimed-night check:', err.message);
     }
 
+    // After the unclaimed sweep, so a night it just called off closes too.
+    console.log('Closing RSVP posts for nights that are over or moved...');
+    try {
+      await runRsvpPostSweep(client);
+    } catch (err) {
+      console.error('❌ Error running initial RSVP post sweep:', err.message);
+    }
+
     console.log('Running initial board game night attendance summary scans...');
     try {
       await runAttendanceSummaryCheck(client);
@@ -219,6 +227,13 @@ client.once('ready', async () => {
       await runUnclaimedGameCheck(client);
     } catch (err) {
       console.error('❌ Error running scheduled unclaimed-night check:', err.message);
+    }
+
+    console.log('Closing RSVP posts for nights that are over or moved...');
+    try {
+      await runRsvpPostSweep(client);
+    } catch (err) {
+      console.error('❌ Error running scheduled RSVP post sweep:', err.message);
     }
 
     console.log('Running scheduled board game night attendance summary scans...');

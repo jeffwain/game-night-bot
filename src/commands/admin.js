@@ -14,7 +14,8 @@ import {
   runDmCheck,
   runUpcomingReminderCheck,
   runAttendanceSummaryCheck,
-  runUnclaimedGameCheck
+  runUnclaimedGameCheck,
+  runRsvpPostSweep
 } from '../scanners.js';
 import {
   resolveReminderConfig,
@@ -119,6 +120,13 @@ export async function cmdScan(interaction, options) {
     }
 
     if (type === 'reminders' || type === 'all') {
+      // The reminder scan runs this itself; running it first here is just so
+      // what it closed shows up in the report.
+      const closed = await runRsvpPostSweep(interaction.client);
+      processed += closed.foundCount;
+      closed.results.forEach(r =>
+        lines.push(`**RSVP post:** ${r.playerName} (${formatDateBeautiful(r.gameDate)}) — ${r.detail}`));
+
       const reminders = await runUpcomingReminderCheck(interaction.client);
       const summaries = await runAttendanceSummaryCheck(interaction.client);
       processed += reminders.foundCount + summaries.foundCount;

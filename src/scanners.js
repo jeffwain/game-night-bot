@@ -10,7 +10,7 @@ import { today } from './config.js';
 import { formatDateBeautiful, buildPostponeEmbed } from './format.js';
 import { announceToPublicChannel } from './announce.js';
 import { cid } from './customId.js';
-import { buildRsvpEmbed, formatRsvpSummaryText, rosterDiscordIdsForRsvp } from './rsvp.js';
+import { buildRsvpButtons, buildRsvpEmbed, buildSummaryEmbed, buildSummaryNudge, editPost } from './rsvp.js';
 import { CLAIM_DEADLINE_DAYS_BEFORE, closeClaimCall } from './hostCalls.js';
 
 // Read by /admin status. `export let` is a live binding, so importers see each
@@ -142,6 +142,10 @@ export async function runDmCheck(client) {
 // 2. UPCOMING GAME NIGHT REMINDER SCANNER
 // Checks for scheduled pending game nights exactly 3 days in the future, posts public RSVPs, DMs host
 export async function runUpcomingReminderCheck(client) {
+  // Close out posts for nights that moved before a new RSVP post for the same
+  // night replaces the saved one and the old post can no longer be found.
+  await runRsvpPostSweep(client);
+
   const targetDate = today(3);
   const upcomingGames = db.getPendingUnremindedGamesForDate(targetDate);
   const results = [];
@@ -153,16 +157,21 @@ export async function runUpcomingReminderCheck(client) {
     const gameDate = game.game_date;
 
     const channelId = db.getSettings().announcementsChannel;
+    const notificationsChannelId = db.getSettings().notificationsChannel || channelId;
     let announced = false;
 
+    const hostMention = discordId ? `<@${discordId}>` : `**${playerName}**`;
+    const reminderLine = `🎲 **Game night reminder!** ${hostMention} is hosting on **${formatDateBeautiful(gameDate)}**.`;
+    // One post when both settings point at the same channel; two back-to-back
+    // posts about the same night just repeated each other.
+    const combined = notificationsChannelId === channelId;
+
     // 0. Post plain-text notification to the notifications channel
-    const notificationsChannelId = db.getSettings().notificationsChannel || channelId;
-    if (notificationsChannelId) {
+    if (notificationsChannelId && !combined) {
       try {
         const notifChannel = await client.channels.fetch(notificationsChannelId);
         if (notifChannel && notifChannel.isTextBased()) {
-          const hostMention = discordId ? `<@${discordId}>` : `**${playerName}**`;
-          await notifChannel.send(`🎲 **Game night reminder!** ${hostMention} is hosting on **${formatDateBeautiful(gameDate)}**.`);
+          await notifChannel.send(reminderLine);
         }
       } catch (err) {
         console.error(`Failed to post plain-text upcoming reminder:`, err.message);
@@ -174,24 +183,12 @@ export async function runUpcomingReminderCheck(client) {
       try {
         const channel = await client.channels.fetch(channelId);
         if (channel && channel.isTextBased()) {
-          const embed = buildRsvpEmbed(game);
-
-          const row = new ActionRowBuilder().addComponents(
-            new ButtonBuilder()
-              .setCustomId(cid('rsvp', 'going', gameId))
-              .setLabel("I'm in")
-              .setStyle(ButtonStyle.Success),
-            new ButtonBuilder()
-              .setCustomId(cid('rsvp', 'tentative', gameId))
-              .setLabel('Maybe')
-              .setStyle(ButtonStyle.Secondary),
-            new ButtonBuilder()
-              .setCustomId(cid('rsvp', 'out', gameId))
-              .setLabel("I'm out")
-              .setStyle(ButtonStyle.Danger)
-          );
-
-          await channel.send({ embeds: [embed], components: [row] });
+          const rsvpMessage = await channel.send({
+            content: combined ? reminderLine : undefined,
+            embeds: [buildRsvpEmbed(game)],
+            components: [buildRsvpButtons(gameId)]
+          });
+          db.setPost(gameId, 'rsvp', rsvpMessage);
           announced = true;
         }
       } catch (err) {
@@ -319,7 +316,6 @@ export async function runAttendanceSummaryCheck(client) {
 
     const gameId = game.id;
     const playerName = game.playerName;
-    const discordId = game.playerDiscordId;
     const gameDate = game.game_date;
 
     const channelId = db.getSettings().announcementsChannel;
@@ -329,15 +325,12 @@ export async function runAttendanceSummaryCheck(client) {
       try {
         const channel = await client.channels.fetch(channelId);
         if (channel && channel.isTextBased()) {
-          const hostMention = discordId ? `<@${discordId}>` : `**${playerName}**`;
-          const summaryText = formatRsvpSummaryText(game.rsvps, rosterDiscordIdsForRsvp());
-          const embed = new EmbedBuilder()
-            .setTitle('Game night')
-            .setColor(0x34495E)
-            .setDescription(`Tomorrow's game night is hosted by ${hostMention}. ${summaryText}`)
-            .setTimestamp();
-
-          await channel.send({ embeds: [embed] });
+          const summaryMessage = await channel.send({
+            content: buildSummaryNudge(game) || undefined,
+            embeds: [buildSummaryEmbed(game)],
+            components: [buildRsvpButtons(gameId)]
+          });
+          db.setPost(gameId, 'summary', summaryMessage);
           announced = true;
         }
       } catch (err) {
@@ -352,6 +345,62 @@ export async function runAttendanceSummaryCheck(client) {
       status: announced ? 'summary_posted' : 'skipped_no_channel',
       detail: announced ? 'Tomorrow summary posted' : 'No public channel configured'
     });
+  }
+
+  return {
+    scannedAt: new Date(),
+    foundCount: results.length,
+    results
+  };
+}
+
+// 4. CLOSE OLD RSVP POSTS
+// Strips the buttons off RSVP and summary posts once their night is over,
+// called off, or moved, so nobody answers a post that no longer means
+// anything. Edits only, never a new post or a ping.
+const POST_KINDS = ['rsvp', 'summary'];
+// Unknown channel, unknown message, missing access: the post is gone or out
+// of reach for good, so stop trying. Anything else is retried next scan.
+const GONE_FOR_GOOD = new Set([10003, 10008, 50001]);
+
+function closingNote(game, post, todayStr) {
+  if (game.status === 'skipped') return 'This night was called off.';
+  if (post.game_date !== game.game_date) return `This night moved to ${formatDateBeautiful(game.game_date)}.`;
+  if (game.status !== 'pending' || game.game_date < todayStr) return 'This night has passed. RSVPs are closed.';
+  return null;
+}
+
+export async function runRsvpPostSweep(client) {
+  const todayStr = today();
+  const results = [];
+
+  for (const game of db.getSchedule()) {
+    for (const kind of POST_KINDS) {
+      const post = game[`${kind}_post`];
+      if (!post) continue;
+      const note = closingNote(game, post, todayStr);
+      if (!note) continue;
+
+      let detail;
+      try {
+        await editPost(client, post, (message) => ({
+          // The summary's text pings people to answer; that's done with.
+          ...(kind === 'summary' ? { content: '' } : {}),
+          embeds: message.embeds.slice(0, 1).map(e => EmbedBuilder.from(e).setFooter({ text: note })),
+          components: []
+        }));
+        detail = `Closed the ${kind} post: ${note}`;
+      } catch (err) {
+        if (!GONE_FOR_GOOD.has(err.code)) {
+          console.error(`Failed to close ${kind} post for game ${game.id}:`, err.message);
+          continue;
+        }
+        detail = `The ${kind} post is gone; forgot it`;
+      }
+
+      db.clearPost(game.id, kind);
+      results.push({ playerName: game.playerName, gameDate: post.game_date, status: 'closed', detail });
+    }
   }
 
   return {

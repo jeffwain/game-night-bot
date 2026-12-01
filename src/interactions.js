@@ -30,7 +30,7 @@ import {
 import { announceToPublicChannel } from './announce.js';
 import { cid, parseCid } from './customId.js';
 import { setupButtonRoutes, setupSelectRoutes, setupModalRoutes } from './setup.js';
-import { buildRsvpEmbed } from './rsvp.js';
+import { buildRsvpPostUpdate, editPost } from './rsvp.js';
 import {
   buildScheduleEditorMessage,
   buildEntryFocusMessage,
@@ -83,7 +83,21 @@ function rsvpHandler(status) {
     try {
       db.setRsvp(gameId, interaction.user.id, status);
       const game = db.getSchedule().find(s => s.id === gameId);
-      if (game) await interaction.editReply({ embeds: [buildRsvpEmbed(game)] });
+      if (!game) return;
+
+      // Both posts carry the same buttons. Re-render the one clicked, then
+      // bring the other up to date so they never disagree. Posts from before
+      // either was saved are treated as the RSVP post.
+      const clickedId = interaction.message?.id;
+      const kind = clickedId && clickedId === game.summary_post?.message_id ? 'summary' : 'rsvp';
+      await interaction.editReply(buildRsvpPostUpdate(game, kind));
+
+      const otherKind = kind === 'summary' ? 'rsvp' : 'summary';
+      const other = game[`${otherKind}_post`];
+      if (other && other.message_id !== clickedId && other.game_date === game.game_date) {
+        await editPost(interaction.client, other, buildRsvpPostUpdate(game, otherKind))
+          .catch(err => console.error(`Failed to sync the ${otherKind} post:`, err.message));
+      }
     } catch (err) {
       console.error('RSVP button error:', err.message);
     }
