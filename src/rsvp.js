@@ -5,7 +5,7 @@
 // re-render them, so they belong to neither exclusively.
 
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
-import { getActivePlayers } from './database.js';
+import { getActivePlayers, getSettings } from './database.js';
 import { today } from './config.js';
 import { cid } from './customId.js';
 import { formatDateBeautiful, mentionFor } from './format.js';
@@ -63,8 +63,17 @@ function relativeDay(dateStr) {
   return `on ${formatDateBeautiful(dateStr)}`;
 }
 
+// Shown on RSVP rows and host DMs only once remote access has a panel URL.
+export function buildOpenPanelButton() {
+  if (!getSettings().panelUrl) return null;
+  return new ButtonBuilder()
+    .setCustomId(cid('panel', 'open'))
+    .setLabel('Open panel')
+    .setStyle(ButtonStyle.Secondary);
+}
+
 export function buildRsvpButtons(gameId) {
-  return new ActionRowBuilder().addComponents(
+  const buttons = [
     new ButtonBuilder()
       .setCustomId(cid('rsvp', 'going', gameId))
       .setLabel("I'm in")
@@ -77,7 +86,10 @@ export function buildRsvpButtons(gameId) {
       .setCustomId(cid('rsvp', 'out', gameId))
       .setLabel("I'm out")
       .setStyle(ButtonStyle.Danger)
-  );
+  ];
+  const panelButton = buildOpenPanelButton();
+  if (panelButton) buttons.push(panelButton);
+  return new ActionRowBuilder().addComponents(buttons);
 }
 
 // No timestamp: it changed on every click, so it read as when the post went
@@ -137,10 +149,11 @@ export function buildSummaryNudge(game) {
 // (the reminder line) never changes, so it's left alone; the summary's nudge
 // is recomputed so it stops naming people who've answered. Edits never ping.
 export function buildRsvpPostUpdate(game, kind) {
+  const components = [buildRsvpButtons(game.id)];
   if (kind === 'summary') {
-    return { content: buildSummaryNudge(game), embeds: [buildSummaryEmbed(game)] };
+    return { content: buildSummaryNudge(game), embeds: [buildSummaryEmbed(game)], components };
   }
-  return { embeds: [buildRsvpEmbed(game)] };
+  return { embeds: [buildRsvpEmbed(game)], components };
 }
 
 // Edit a post saved with setPost. Returns false when it couldn't be reached.

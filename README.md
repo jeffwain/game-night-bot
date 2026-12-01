@@ -4,8 +4,9 @@ Runs the hosting rotation for a recurring game night. It picks who hosts and
 when, posts an RSVP a few days ahead, reminds people the day before, and asks
 the host afterwards whether it actually happened.
 
-The same actions are available from a web control panel on your LAN. You run
-your own copy; the group's data stays on your disk.
+The same actions are available from a web control panel on your LAN, or away
+from home by signing in from Discord. You run your own copy; the group's data
+stays on your disk.
 
 ## Setup
 
@@ -69,7 +70,7 @@ lack the permission.
 
 | | |
 |---|---|
-| `/schedule` `/games` `/player list` `/help` | Anyone |
+| `/schedule` `/games` `/panel` `/player list` `/help` | Anyone |
 | `/player` `/update` | Manage Server |
 | `/admin` | Administrator |
 
@@ -90,10 +91,26 @@ Scans run hourly, but nothing is sent before your reminder time.
 `http://<host>:8120/` is the control panel — schedule, players, games, settings.
 `http://<host>:8120/public` is a read-only page with first names and dates.
 
-There is no password. The panel only answers private (LAN) addresses. Do not
-port-forward `/`. To publish the public page, proxy **`/public` only**.
-`WEB_ALLOW_REMOTE=true` turns the address check off — only with your own auth
-in front.
+Direct requests from your LAN need no login. Requests arriving from outside
+(or through a proxy or tunnel) require signing in via Discord (`/panel`). Do
+not port-forward `/` directly; use a Cloudflare Tunnel (below) for remote
+access, or proxy **`/public` only** to publish the read-only page.
+`WEB_ALLOW_REMOTE=true` turns the gate off — only with your own auth in front.
+
+### Use it away from home
+
+1. **Create a Cloudflare Tunnel.** In the Cloudflare dashboard, create a tunnel
+   and add a public hostname (for example `games.example.com`) pointing at
+   `http://game-night-bot:8120`. Copy the tunnel token.
+2. **Start `cloudflared`.** Uncomment the `cloudflared` service in
+   `docker-compose.yml` (see `docker-compose.template.yml`), add
+   `CLOUDFLARE_TUNNEL_TOKEN=your_token` to `.env`, and run `docker compose up -d`.
+3. **Set the panel address.** Open the panel from your home network, go to
+   **Settings → Remote access**, enter `https://games.example.com`, and choose
+   who can sign in (everyone in the server, a specific Discord role, or off).
+4. **Open it from Discord.** Run `/panel` in your server — or tap **Open panel**
+   on an RSVP post or host DM — to get a one-time link that signs your browser
+   in for 30 days.
 
 ## Games
 
@@ -120,7 +137,7 @@ Almost everything is `/admin config` or the Settings tab. From the environment:
 | `BGG_APP_TOKEN` | Optional, for collection sync |
 | `BGG_PASSWORD` | Optional, for logging plays after check-in |
 | `WEB_PORT` | Default `8120`. `0` disables the panel |
-| `WEB_ALLOW_REMOTE` | `true` drops the LAN check. Don't. |
+| `WEB_ALLOW_REMOTE` | `true` drops the LAN/login gate. Don't. |
 
 ## Data
 

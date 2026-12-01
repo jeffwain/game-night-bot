@@ -54,21 +54,36 @@ services:
       # turn both off; change the port here AND under `ports:` if 8120 clashes.
       #- WEB_PORT=8120
 
-      # The panel answers only requests from private (LAN) addresses. Set this
-      # to true ONLY if you have put your own authentication in front of it --
-      # a VPN, or a reverse proxy that requires a login. It has no password of
-      # its own, and it can rewrite the entire schedule.
+      # Direct LAN requests need no login. Requests coming through a proxy or
+      # tunnel require signing in from Discord (`/panel`). Set this to true ONLY
+      # if you want to bypass both checks behind your own authentication (a VPN
+      # or a reverse proxy with its own login).
       #- WEB_ALLOW_REMOTE=false
 
     ports:
       # Control panel:  http://<this-host>:8120/
       # Public page:    http://<this-host>:8120/public
       #
-      # Bind to a single interface (e.g. "192.168.1.10:8120:8120") if this host
-      # also faces the internet. To publish the read-only page to the world,
-      # point a reverse proxy at /public -- never at /.
+      # Stays published for passwordless LAN access. Bind to a single interface
+      # (e.g. "192.168.1.10:8120:8120") if this host also faces the internet.
+      # To use the panel away from home, uncomment `cloudflared` below instead
+      # of port-forwarding 8120.
       - "8120:8120"
 
     volumes:
       # Persistent state: db.json plus rolling and daily backups. Keep this.
       - ./data:/app/data
+
+  # Optional: reach the control panel from away from home over HTTPS without
+  # opening router ports. In the Cloudflare dashboard, create a tunnel and point
+  # a public hostname at http://game-night-bot:8120, add CLOUDFLARE_TUNNEL_TOKEN
+  # to .env, uncomment this service, and set the panel address in Settings.
+  #cloudflared:
+  #  image: cloudflare/cloudflared:latest
+  #  container_name: game-night-cloudflared
+  #  restart: unless-stopped
+  #  command: tunnel --no-autoupdate run
+  #  environment:
+  #    - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+  #  depends_on:
+  #    - game-night-bot

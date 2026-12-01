@@ -21,6 +21,10 @@ export const commands = [
     .setDescription('Show the commands and setup guide'),
 
   new SlashCommandBuilder()
+    .setName('panel')
+    .setDescription('Get a sign-in link to the web control panel'),
+
+  new SlashCommandBuilder()
     .setName('games')
     .setDescription('Search the games the group owns')
     .addStringOption(opt =>

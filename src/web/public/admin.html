@@ -17,6 +17,12 @@
     <span class="status" id="bot-state"><span class="dot"></span>connecting…</span>
     <span class="spacer"></span>
     <span class="meta" id="clock"></span>
+    <span class="session-info" id="session-info" hidden>
+      <span class="meta" id="session-user"></span>
+      <form method="post" action="/logout" class="inline-form">
+        <button type="submit" class="linkish">Sign out</button>
+      </form>
+    </span>
   </div>
 </header>
 
@@ -217,6 +223,39 @@
           </div>
         </div>
         <p class="hint">Right-click a channel in Discord and choose Copy Channel ID. Leave blank to turn that posting off.</p>
+      </div>
+    </div>
+
+    <div class="card" id="remote-access-card">
+      <header>
+        <h2>Remote access</h2>
+        <span class="sub" id="remote-access-sub"></span>
+      </header>
+      <div class="body">
+        <div class="form-row">
+          <div class="field">
+            <label for="set-panel-url">Panel address</label>
+            <input id="set-panel-url" type="url" placeholder="https://games.example.com" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <div class="form-row" style="margin-top:.75rem">
+          <div class="field">
+            <label for="set-panel-access">Who can sign in</label>
+            <select id="set-panel-access">
+              <option value="everyone">Everyone in the server</option>
+              <option value="role">Members with a role…</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="field" id="set-panel-role-wrap" hidden>
+            <label for="set-panel-role">Role</label>
+            <select id="set-panel-role"></select>
+          </div>
+        </div>
+        <p class="hint" id="remote-access-hint">
+          Links come from <code>/panel</code> in Discord, or the Open panel button on RSVP posts.
+        </p>
+        <p class="hint" id="remote-access-note" hidden></p>
       </div>
     </div>
 

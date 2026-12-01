@@ -10,7 +10,14 @@ import { today } from './config.js';
 import { formatDateBeautiful, buildPostponeEmbed } from './format.js';
 import { announceToPublicChannel } from './announce.js';
 import { cid } from './customId.js';
-import { buildRsvpButtons, buildRsvpEmbed, buildSummaryEmbed, buildSummaryNudge, editPost } from './rsvp.js';
+import {
+  buildOpenPanelButton,
+  buildRsvpButtons,
+  buildRsvpEmbed,
+  buildSummaryEmbed,
+  buildSummaryNudge,
+  editPost
+} from './rsvp.js';
 import { CLAIM_DEADLINE_DAYS_BEFORE, closeClaimCall } from './hostCalls.js';
 
 // Read by /admin status. `export let` is a live binding, so importers see each
@@ -215,7 +222,7 @@ export async function runUpcomingReminderCheck(client) {
             )
             .setTimestamp();
 
-          const hostRow = new ActionRowBuilder().addComponents(
+          const hostButtons = [
             new ButtonBuilder()
               .setCustomId(cid('host', 'swap', gameId))
               .setLabel('Swap with...')
@@ -228,7 +235,10 @@ export async function runUpcomingReminderCheck(client) {
               .setCustomId(cid('host', 'remove', gameId))
               .setLabel('Remove me')
               .setStyle(ButtonStyle.Danger)
-          );
+          ];
+          const panelButton = buildOpenPanelButton();
+          if (panelButton) hostButtons.push(panelButton);
+          const hostRow = new ActionRowBuilder().addComponents(hostButtons);
 
           await user.send({ embeds: [hostEmbed], components: [hostRow] });
           console.log(`Sent personal host options DM to ${playerName}`);

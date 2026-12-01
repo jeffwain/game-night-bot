@@ -101,6 +101,10 @@ async function api(path, options = {}) {
       body: options.body ? JSON.stringify(options.body) : undefined
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && data.signedOut) {
+      window.location.reload();
+      throw new Error(data.error || 'Signed out');
+    }
     if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
     return data;
   } finally {
@@ -778,6 +782,8 @@ function renderSettings() {
   $('#settings-hint').textContent =
     `Reminders go out at ${state.reminder.timeLabel} ${state.reminder.timezone}. Saving reschedules the job straight away — no restart.`;
 
+  renderRemoteAccess();
+
   // The capture carries session cookies, so it is never sent back to the
   // browser -- which leaves an empty box looking identical whether it saved or
   // not. Describe what is stored in words instead.
@@ -813,6 +819,76 @@ function renderSettings() {
   }
 }
 
+function renderRemoteAccess() {
+  const ra = state.remoteAccess || {};
+  const urlInput = $('#set-panel-url');
+  const accessSelect = $('#set-panel-access');
+  const roleWrap = $('#set-panel-role-wrap');
+  const roleSelect = $('#set-panel-role');
+  if (!urlInput || !accessSelect || !roleSelect) return;
+
+  urlInput.value = ra.url || '';
+  const everyoneOpt = accessSelect.querySelector('option[value="everyone"]');
+  if (everyoneOpt) {
+    everyoneOpt.textContent = ra.guildName ? `Everyone in ${ra.guildName}` : 'Everyone in the server';
+  }
+  const access = ra.access || 'everyone';
+  accessSelect.value = access;
+
+  const roles = ra.roles || [];
+  const roleId = ra.roleId || '';
+  const opts = [];
+  if (roles.length) {
+    opts.push('<option value="">Choose a role…</option>');
+    if (roleId && !roles.some(r => r.id === roleId)) {
+      opts.push(`<option value="${esc(roleId)}">Deleted role (${esc(roleId)})</option>`);
+    }
+    for (const r of roles) {
+      opts.push(`<option value="${esc(r.id)}">${esc(r.name)}</option>`);
+    }
+  } else if (roleId) {
+    opts.push(`<option value="${esc(roleId)}">Role ${esc(roleId)}</option>`);
+  } else {
+    opts.push(ra.guildName
+      ? `<option value="">No custom roles in ${esc(ra.guildName)}</option>`
+      : '<option value="">Connect bot &amp; set announcements channel first</option>');
+  }
+  roleSelect.innerHTML = opts.join('');
+  roleSelect.value = roleId;
+
+  roleWrap.hidden = access !== 'role';
+
+  const editable = ra.editable !== false;
+  urlInput.disabled = !editable;
+  accessSelect.disabled = !editable;
+  roleSelect.disabled = !editable;
+
+  const sub = $('#remote-access-sub');
+  if (sub) {
+    if (!ra.url) sub.textContent = 'LAN only';
+    else if (access === 'off' || ra.roleMissing) sub.textContent = 'Off';
+    else sub.textContent = 'On';
+  }
+
+  const note = $('#remote-access-note');
+  if (note) {
+    let text = '';
+    if (!editable) {
+      text = 'Change these from your home network.';
+    } else if (ra.roleMissing) {
+      text = roleId
+        ? 'The selected role no longer exists in Discord — remote sign-in behaves as off until you pick another role.'
+        : 'Pick a role above — remote sign-in behaves as off until a role is selected.';
+    } else if (ra.url && !state.settings.announcementsChannel) {
+      text = 'Set an announcements channel above so the bot knows which Discord server to check.';
+    } else if (ra.url && !state.botConnected) {
+      text = 'Bot is offline — remote sign-in is unavailable until it reconnects.';
+    }
+    note.textContent = text;
+    note.hidden = !text;
+  }
+}
+
 // Only things you can act on. The bot's connection state lives in the header,
 // where it is always visible and costs no vertical space.
 function renderNotices() {
@@ -844,6 +920,15 @@ function render() {
     ? 'Connected to Discord.'
     : 'Not connected to Discord. Edits still save, but nothing will be announced until it reconnects.';
   $('#clock').textContent = `${prettyDate(state.today)} · ${state.timezone}`;
+  const sessionInfo = $('#session-info');
+  if (sessionInfo) {
+    if (state.session) {
+      $('#session-user').textContent = `Signed in as ${state.session.displayName}`;
+      sessionInfo.hidden = false;
+    } else {
+      sessionInfo.hidden = true;
+    }
+  }
 
   renderNotices();
   renderUpcoming();
@@ -1243,17 +1328,25 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   // --- settings ---
-  $('#save-settings').onclick = () => mutate('settings', {
-    method: 'PATCH',
-    body: {
+  $('#set-panel-access').onchange = () => {
+    $('#set-panel-role-wrap').hidden = $('#set-panel-access').value !== 'role';
+  };
+  $('#save-settings').onclick = () => {
+    const body = {
       displayName: $('#set-name').value.trim(),
       reminderTime: $('#set-reminder').value,
       timezone: $('#set-tz').value.trim(),
       announcementsChannel: $('#set-announce').value.trim(),
       notificationsChannel: $('#set-notify').value.trim(),
       bggUsername: $('#set-bgg-username').value.trim()
+    };
+    if (state?.remoteAccess?.editable !== false) {
+      body.panelUrl = $('#set-panel-url').value.trim();
+      body.panelAccess = $('#set-panel-access').value;
+      body.panelRoleId = $('#set-panel-role').value;
     }
-  }, 'Settings saved').catch(() => {});
+    return mutate('settings', { method: 'PATCH', body }, 'Settings saved').catch(() => {});
+  };
 
   // --- board game collection ---
   // Its own Save, deliberately. The global "Save settings" button lives at the
@@ -1358,6 +1451,10 @@ document.addEventListener('DOMContentLoaded', () => {
         body: picked
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 && data.signedOut) {
+        window.location.reload();
+        return;
+      }
       if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
       library = library || {};
       library.imports = data.imports;

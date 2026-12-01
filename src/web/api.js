@@ -7,6 +7,13 @@ import { lookupUser, redact as redactBgg } from '../bgg/xmlapi.js';
 import { today, resolveReminderConfig } from '../config.js';
 import { isValidTimezone, parseReminderTime } from '../time.js';
 import { buildRotation, upcomingIntervalDays, suggestNextStart } from '../rotation.js';
+import {
+  PANEL_ACCESS_VALUES,
+  REMOTE_ACCESS_SETTINGS,
+  normalizePanelUrl,
+  resolvePanelGuildSync,
+  listGuildRoles
+} from './auth.js';
 
 // The JSON layer between the browser and database.js.
 //
@@ -32,6 +39,7 @@ class ApiError extends Error {
 }
 
 const badRequest = msg => new ApiError(400, msg);
+const forbidden = msg => new ApiError(403, msg);
 const notFound = msg => new ApiError(404, msg);
 
 // -------------------------------------------------------------
@@ -123,7 +131,7 @@ function decorate(entry, resolve) {
   };
 }
 
-function readState(client) {
+function readState(client, { session = null, external = false } = {}) {
   const resolve = nameResolver(client);
   const schedule = db.getSchedule().map(e => decorate(e, resolve));
   const todayIso = today(0);
@@ -140,6 +148,11 @@ function readState(client) {
 
   const settings = db.getSettings();
   const reminder = resolveReminderConfig();
+  const panelGuild = resolvePanelGuildSync(client, settings.announcementsChannel);
+  const roles = listGuildRoles(panelGuild);
+  const panelAccess = PANEL_ACCESS_VALUES.includes(settings.panelAccess) ? settings.panelAccess : 'everyone';
+  const panelRoleId = settings.panelRoleId || '';
+  const roleMissing = panelAccess === 'role' && (!panelRoleId || (Boolean(panelGuild) && !roles.some(r => r.id === panelRoleId)));
 
   return {
     today: todayIso,
@@ -171,8 +184,21 @@ function readState(client) {
       bggPasswordSet: Boolean(String(process.env.BGG_PASSWORD || '').trim()),
       // What was captured, minus the secrets: enough for the panel to prove it
       // stored a real request without handing the cookies back to a browser.
-      bggRequest: describeRequest(settings.bggRequest)
+      bggRequest: describeRequest(settings.bggRequest),
+      panelUrl: settings.panelUrl || '',
+      panelAccess,
+      panelRoleId
     },
+    remoteAccess: {
+      url: settings.panelUrl || '',
+      access: panelAccess,
+      roleId: panelRoleId,
+      guildName: panelGuild?.name || '',
+      roles,
+      roleMissing,
+      editable: !external
+    },
+    session: session ? { uid: session.uid, displayName: session.displayName } : null,
     library: library.getGamesMeta(),
     reminder: { timeLabel: reminder.timeLabel, timezone: reminder.timezone, expression: reminder.expression },
     stats: db.getDbStats(),
@@ -201,13 +227,14 @@ export function buildPublicSnapshot() {
 // ROUTES
 // -------------------------------------------------------------
 
-async function dispatch({ method, segments, body, deps }) {
+async function dispatch({ method, segments, body, deps, session = null, external = false }) {
   const [head, ...rest] = segments;
   const client = deps.client;
+  const state = () => readState(client, { session, external });
 
   // --- GET /api/state -------------------------------------------------
   if (head === 'state' && method === 'GET') {
-    return readState(client);
+    return state();
   }
 
   // --- players --------------------------------------------------------
@@ -217,7 +244,7 @@ async function dispatch({ method, segments, body, deps }) {
       if (!name) throw badRequest('A player name is required.');
       const discordId = body.discord_id ? requireSnowflake(body.discord_id) : null;
       db.addPlayer(name, discordId);
-      return readState(client);
+      return state();
     }
 
     if (rest.length === 1) {
@@ -243,14 +270,14 @@ async function dispatch({ method, segments, body, deps }) {
           const bggId = body.bgg_user_id ? requireId(body.bgg_user_id, 'BGG user id') : null;
           db.setPlayerBgg(player.id, bggId, bggId ? body.bgg_username : null);
         }
-        return readState(client);
+        return state();
       }
 
       if (method === 'DELETE') {
         // removePlayer also drops their scheduled nights, which is a bigger
         // hammer than most deletes. Say so rather than surprising anyone.
         db.removePlayer(player.name);
-        return readState(client);
+        return state();
       }
     }
   }
@@ -291,13 +318,13 @@ async function dispatch({ method, segments, body, deps }) {
       // from anything but a backup file.
       if (body.mode === 'replace') db.createSchedule(cleaned);
       else db.appendSchedule(cleaned);
-      return readState(client);
+      return state();
     }
 
     // POST /api/schedule/swap
     if (method === 'POST' && rest[0] === 'swap') {
       db.swapTwoSpecificGames(requireId(body.a, 'game id'), requireId(body.b, 'game id'));
-      return readState(client);
+      return state();
     }
 
     if (rest.length >= 1 && /^\d+$/.test(rest[0])) {
@@ -320,7 +347,7 @@ async function dispatch({ method, segments, body, deps }) {
           db.markAsPlayed(gameId, body.status);
         }
         if (body.flags && typeof body.flags === 'object') db.setEntryFlags(gameId, body.flags);
-        return readState(client);
+        return state();
       }
 
       if (method === 'DELETE' && !action) {
@@ -331,12 +358,12 @@ async function dispatch({ method, segments, body, deps }) {
         // someone out of the rotation. Skip cancels a night and moves the rest
         // of the season; the Players tab takes someone out.
         db.deleteEntry(gameId);
-        return readState(client);
+        return state();
       }
 
       if (method === 'POST' && action === 'postpone') {
         db.postponeGameAndShift(gameId);
-        return readState(client);
+        return state();
       }
 
       if (action === 'rsvp') {
@@ -346,11 +373,11 @@ async function dispatch({ method, segments, body, deps }) {
             throw badRequest(`RSVP status must be one of ${RSVP_STATES.join(', ')}.`);
           }
           db.setRsvp(gameId, discordId, body.status);
-          return readState(client);
+          return state();
         }
         if (method === 'DELETE') {
           db.removeRsvp(gameId, requireSnowflake(rest[2] ?? body.discord_id));
-          return readState(client);
+          return state();
         }
       }
     }
@@ -358,6 +385,12 @@ async function dispatch({ method, segments, body, deps }) {
 
   // --- settings -------------------------------------------------------
   if (head === 'settings' && method === 'PATCH') {
+    if (external && REMOTE_ACCESS_SETTINGS.some(k => k in body)) {
+      throw forbidden('Remote access settings can only be changed from your home network.');
+    }
+
+    let accessSettingsChanged = false;
+
     if ('timezone' in body) {
       const tz = String(body.timezone || '').trim();
       if (tz && !isValidTimezone(tz)) throw badRequest(`"${tz}" is not a valid IANA timezone.`);
@@ -378,6 +411,31 @@ async function dispatch({ method, segments, body, deps }) {
       const value = String(body[key] ?? '').trim();
       if (value) requireSnowflake(value, key);
       db.updateSettings(key, value || undefined);
+      if (key === 'announcementsChannel') accessSettingsChanged = true;
+    }
+    if ('panelUrl' in body) {
+      let normalized;
+      try {
+        normalized = normalizePanelUrl(body.panelUrl);
+      } catch (err) {
+        throw badRequest(err.message);
+      }
+      db.updateSettings('panelUrl', normalized || undefined);
+      accessSettingsChanged = true;
+    }
+    if ('panelAccess' in body) {
+      const value = String(body.panelAccess ?? '').trim();
+      if (!PANEL_ACCESS_VALUES.includes(value)) {
+        throw badRequest(`panelAccess must be one of ${PANEL_ACCESS_VALUES.join(', ')}.`);
+      }
+      db.updateSettings('panelAccess', value);
+      accessSettingsChanged = true;
+    }
+    if ('panelRoleId' in body) {
+      const value = String(body.panelRoleId ?? '').trim();
+      if (value) requireSnowflake(value, 'panelRoleId');
+      db.updateSettings('panelRoleId', value || undefined);
+      accessSettingsChanged = true;
     }
     if ('bggCollectionUrl' in body) {
       const url = String(body.bggCollectionUrl ?? '').trim();
@@ -419,8 +477,9 @@ async function dispatch({ method, segments, body, deps }) {
     // so a stale panel cannot write it into db.json.
     // A reminder time that does not take effect until the next container
     // restart is a bug report waiting to happen. Rebuild the cron now.
+    if (accessSettingsChanged) deps.onAccessSettingsChanged?.();
     deps.onSettingsChanged?.();
-    return readState(client);
+    return state();
   }
 
   // --- games ----------------------------------------------------------

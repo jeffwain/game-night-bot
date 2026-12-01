@@ -1,8 +1,13 @@
-// Public, ungated commands: /schedule and /help.
+// Public, ungated commands: /schedule, /panel, and /help.
 
-import { EmbedBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } from 'discord.js';
 import * as db from '../database.js';
 import { formatDateBeautiful, chunkToFields, mentionFor } from '../format.js';
+import {
+  checkPanelAccess,
+  createMemberLookup,
+  mintLinkToken
+} from '../web/auth.js';
 
 export async function cmdSchedule(interaction) {
   const allSchedule = db.getSchedule();
@@ -29,6 +34,92 @@ export async function cmdSchedule(interaction) {
   return interaction.reply({ embeds: [embed] });
 }
 
+// Shared handler for both `/panel` and the "Open panel" button on RSVP posts
+// and host DMs. In a guild channel the reply is ephemeral; in DMs it is a
+// normal reply (already private).
+export async function handlePanelRequest(interaction, { lookupMember, mintToken = mintLinkToken } = {}) {
+  const inGuild = Boolean(interaction.inGuild?.() ?? interaction.guildId);
+  const replyFlags = inGuild ? { flags: MessageFlags.Ephemeral } : {};
+  const settings = db.getSettings();
+
+  if (!settings.panelUrl) {
+    return interaction.reply({
+      content: "Remote access isn't set up yet. Set a panel address under **Settings → Remote access** from the home network first.",
+      ...replyFlags
+    });
+  }
+
+  if (!settings.announcementsChannel) {
+    return interaction.reply({
+      content: "Remote access isn't ready yet — no announcements channel is set, so I don't know which server to check. Run `/admin config` or set one under Settings.",
+      ...replyFlags
+    });
+  }
+
+  const accessMode = settings.panelAccess || 'everyone';
+  if (accessMode === 'off') {
+    return interaction.reply({
+      content: 'Remote access to the panel is currently turned off.',
+      ...replyFlags
+    });
+  }
+  if (accessMode === 'role' && !settings.panelRoleId) {
+    return interaction.reply({
+      content: "Remote access is restricted to a role, but no role is selected yet. Pick one under **Settings → Remote access** from the home network.",
+      ...replyFlags
+    });
+  }
+
+  await interaction.deferReply(replyFlags);
+
+  const result = await checkPanelAccess({
+    userId: interaction.user.id,
+    settings,
+    lookupMember: lookupMember || createMemberLookup(interaction.client),
+    bypassCache: true
+  });
+
+  if (!result.allowed) {
+    let content;
+    if (result.reason === 'discord_error') {
+      content = "Couldn't reach Discord right now to check your access. Try again in a moment.";
+    } else if (result.reason === 'off') {
+      content = 'Remote access to the panel is currently turned off.';
+    } else if (result.reason === 'role_missing') {
+      content = "Remote access is set to a role that no longer exists. Pick a role under **Settings → Remote access** from the home network.";
+    } else if (result.reason === 'missing_role') {
+      content = result.roleName
+        ? `You don't have access to the panel — you need the **${result.roleName}** role.`
+        : "You don't have access to the panel.";
+    } else if (result.reason === 'not_member') {
+      content = result.guildName
+        ? `You don't have access to the panel — you need to be a member of **${result.guildName}**.`
+        : "You don't have access to the panel.";
+    } else {
+      content = "Remote access isn't available right now. Check that the announcements channel is configured.";
+    }
+    return interaction.editReply({ content });
+  }
+
+  const token = mintToken(interaction.user.id);
+  const linkUrl = `${settings.panelUrl}/login?t=${encodeURIComponent(token)}`;
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setLabel('Open panel ↗')
+      .setStyle(ButtonStyle.Link)
+      .setURL(linkUrl)
+  );
+
+  return interaction.editReply({
+    content: 'Tap below to open the control panel. This link works once and expires in 10 minutes.',
+    components: [row]
+  });
+}
+
+export async function cmdPanel(interaction) {
+  return handlePanelRequest(interaction);
+}
+
 export async function cmdHelp(interaction) {
   const embed = new EmbedBuilder()
     .setTitle('Bot Guide & Commands')
@@ -41,6 +132,7 @@ export async function cmdHelp(interaction) {
         name: 'Everyone',
         value: '• `/schedule` — See who is hosting and when.\n' +
           '• `/games name: <name>` — Search the library. Owned only, expansions hidden, unless you say otherwise.\n' +
+          '• `/panel` — Get a one-time sign-in link to the web control panel.\n' +
           '• `/player list` — View the roster.\n' +
           '• `/help` — This guide.'
       },

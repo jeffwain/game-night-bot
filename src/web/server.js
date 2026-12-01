@@ -3,8 +3,29 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleApi, buildPublicSnapshot } from './api.js';
+import {
+  SESSION_COOKIE,
+  isPrivateAddress,
+  isExternalRequest,
+  isSecurePanelUrl,
+  originMatchesPanelUrl,
+  deriveSigningKey,
+  signSession,
+  verifySession,
+  parseCookies,
+  formatSessionCookie,
+  formatClearSessionCookie,
+  defaultTokenStore,
+  createAccessCache,
+  createMemberLookup,
+  checkPanelAccess,
+  resolvePanelGuildSync,
+  describeAccessRule
+} from './auth.js';
 import * as db from '../database.js';
 import * as sources from '../bgg/sources.js';
+
+export { isPrivateAddress };
 
 // A dependency-free control panel for the bot, served by the same process.
 //
@@ -12,13 +33,14 @@ import * as sources from '../bgg/sources.js';
 // cron tick. Express plus its dependency tree is roughly 2 MB of resident
 // memory and ~50 modules to keep patched, in exchange for routing sugar that
 // three dozen lines cover here. The server holds no per-request state and no
-// session store; the only long-lived allocation is a small cache of the static
-// files, read once on first request.
+// session store; the only long-lived allocations are a small cache of the
+// static files, short-lived single-use login tokens, and a 60s member cache.
 
 const ASSET_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 const MAX_BODY_BYTES = 256 * 1024;
 // Geekgroup dumps are a few MB; this is the upload-only cap, not the JSON one.
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+const DEFAULT_DISPLAY_NAME = 'Game Night';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -56,57 +78,178 @@ function readAsset(name) {
 }
 
 // -------------------------------------------------------------
-// ACCESS CONTROL
+// AUTH PAGES (no inline script -- CSP keeps script-src 'self')
 // -------------------------------------------------------------
-//
-// There is no password. The control panel is gated on the request coming from
-// a private address instead, because that is the deployment this is built for:
-// a box on your LAN, reachable from your own machines and nothing else.
-//
-// This matters more than it looks. A container that listens on 0.0.0.0 is one
-// careless port-forward or one UPnP-happy router away from being on the open
-// internet, and the panel can rewrite the whole schedule. The address check
-// means that in that scenario the admin routes still refuse to answer, while
-// the public read-only page keeps working -- which is exactly what you want,
-// since that page is meant to be proxied to the internet on purpose.
-//
-// Set WEB_ALLOW_REMOTE=true only if you are putting your own authentication in
-// front of this (an authenticated reverse proxy, a VPN, an SSO gateway).
 
-const PRIVATE_V4 = [
-  [10, 0, 0, 0, 8],
-  [127, 0, 0, 0, 8],
-  [169, 254, 0, 0, 16],
-  [172, 16, 0, 0, 12],
-  [192, 168, 0, 0, 16]
-];
-
-export function isPrivateAddress(address) {
-  if (!address) return false;
-  let addr = String(address).trim().toLowerCase();
-
-  // Node reports IPv4 clients on a dual-stack socket as ::ffff:192.168.1.5
-  if (addr.startsWith('::ffff:')) addr = addr.slice(7);
-  if (addr === '::1') return true;
-
-  if (/^[0-9.]+$/.test(addr)) {
-    const octets = addr.split('.').map(Number);
-    if (octets.length !== 4 || octets.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
-    const value = ((octets[0] << 24) >>> 0) + (octets[1] << 16) + (octets[2] << 8) + octets[3];
-    return PRIVATE_V4.some(([a, b, c, d, bits]) => {
-      const base = ((a << 24) >>> 0) + (b << 16) + (c << 8) + d;
-      const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-      return (value & mask) === (base & mask);
-    });
-  }
-
-  // IPv6 unique-local (fc00::/7) and link-local (fe80::/10)
-  return /^f[cd]/.test(addr) || /^fe[89ab]/.test(addr);
+function escHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[ch]));
 }
 
-function adminAllowed(req) {
-  if (String(process.env.WEB_ALLOW_REMOTE).toLowerCase() === 'true') return true;
-  return isPrivateAddress(req.socket.remoteAddress);
+function renderAuthPage({ title, heading, bodyHtml, hintHtml = '' }) {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>${escHtml(title)}</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>&#127922;</text></svg>">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --panel-2: #f7f8fa;
+    --line: #e2e5ea;
+    --ink: #16191d;
+    --ink-2: #4a515b;
+    --ink-dim: #6b7480;
+    --accent: #4f46e5;
+    --accent-ink: #ffffff;
+    --r-sm: 6px;
+    --r-lg: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #101216;
+      --panel: #191c21;
+      --panel-2: #1f2329;
+      --line: #2c313a;
+      --ink: #e9ecf1;
+      --ink-2: #b6bdc8;
+      --ink-dim: #8d96a3;
+      --accent: #8b83ff;
+      --accent-ink: #14121f;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem 1rem;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main {
+    width: 100%;
+    max-width: 26rem;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow);
+    padding: 1.5rem;
+  }
+  h1 {
+    margin: 0 0 .5rem;
+    font-size: 1.15rem;
+    font-weight: 650;
+    letter-spacing: -.01em;
+  }
+  p { margin: 0 0 1rem; color: var(--ink-2); }
+  p:last-child { margin-bottom: 0; }
+  .hint { font-size: .84rem; color: var(--ink-dim); margin-top: .85rem; }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .9em;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    padding: .05rem .35rem;
+    color: var(--ink);
+  }
+  .btn {
+    display: inline-block;
+    font: inherit;
+    font-weight: 600;
+    background: var(--accent);
+    color: var(--accent-ink);
+    border: 1px solid var(--accent);
+    border-radius: var(--r-sm);
+    padding: .5rem 1.1rem;
+    cursor: pointer;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <main>
+    <h1>${escHtml(heading)}</h1>
+    ${bodyHtml}
+    ${hintHtml ? `<p class="hint">${hintHtml}</p>` : ''}
+  </main>
+</body>
+</html>`;
+}
+
+function renderLoginPage({ displayName, token }) {
+  return renderAuthPage({
+    title: `Sign in — ${displayName}`,
+    heading: displayName,
+    bodyHtml: `<p>Press Continue to open the control panel.</p>
+    <form method="POST" action="/login">
+      <input type="hidden" name="t" value="${escHtml(token)}">
+      <button type="submit" class="btn">Continue</button>
+    </form>`,
+    hintHtml: 'This link works once and signs you in for 30 days.'
+  });
+}
+
+function renderLoginErrorPage({ displayName, message }) {
+  return renderAuthPage({
+    title: `Sign in — ${displayName}`,
+    heading: displayName,
+    bodyHtml: `<p>${escHtml(message)}</p>`
+  });
+}
+
+function renderSignedOutPage({ displayName, guildName = '', reason = 'signed_out', roleName = null }) {
+  let bodyHtml;
+  let hintHtml = '';
+
+  if (reason === 'discord_error') {
+    bodyHtml = "<p>Can't reach Discord right now to check your access. Try again in a moment.</p>";
+  } else if (reason === 'off') {
+    bodyHtml = '<p>Remote access is currently turned off. Open the panel from your home network, or ask an admin to turn it on.</p>';
+  } else if (reason === 'role_missing') {
+    bodyHtml = "<p>Remote access is set to a Discord role that isn't configured or no longer exists. Pick a role from your home network.</p>";
+  } else if (reason === 'missing_role') {
+    const rolePart = roleName ? ` You need the <strong>${escHtml(roleName)}</strong> role` : '';
+    const guildPart = rolePart && guildName ? ` in <strong>${escHtml(guildName)}</strong>` : '';
+    bodyHtml = `<p>You don't have access to the panel.${rolePart}${guildPart}${rolePart ? '.' : ''}</p>`;
+    if (guildName) {
+      hintHtml = `Run <code>/panel</code> in <strong>${escHtml(guildName)}</strong> if your roles have changed.`;
+    }
+  } else if (reason === 'not_member') {
+    bodyHtml = guildName
+      ? `<p>You don't have access to the panel. You need to be a member of <strong>${escHtml(guildName)}</strong>.</p>`
+      : "<p>You don't have access to the panel.</p>";
+  } else {
+    bodyHtml = guildName
+      ? `<p>Open the panel from Discord: run <code>/panel</code> in <strong>${escHtml(guildName)}</strong>.</p>`
+      : '<p>Open the panel from Discord: run <code>/panel</code> in your server.</p>';
+    hintHtml = 'You can also use the Open panel button on an RSVP post.';
+  }
+
+  return renderAuthPage({
+    title: displayName,
+    heading: displayName,
+    bodyHtml,
+    hintHtml
+  });
 }
 
 // -------------------------------------------------------------
@@ -130,14 +273,25 @@ function send(res, status, type, body, extraHeaders = {}) {
   res.end(body);
 }
 
-function sendJson(res, status, payload) {
-  send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
+function sendJson(res, status, payload, extraHeaders = {}) {
+  send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload), extraHeaders);
 }
 
-function sendAsset(res, name, status = 200) {
+function sendAsset(res, name, status = 200, extraHeaders = {}) {
   const asset = readAsset(name);
-  if (!asset) return send(res, 404, 'text/plain; charset=utf-8', 'Not found');
-  return send(res, status, asset.type, asset.body);
+  if (!asset) return send(res, 404, 'text/plain; charset=utf-8', 'Not found', extraHeaders);
+  return send(res, status, asset.type, asset.body, extraHeaders);
+}
+
+function sendRedirect(res, location, extraHeaders = {}) {
+  res.writeHead(303, {
+    Location: location,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...extraHeaders
+  });
+  res.end();
 }
 
 function readLimitedBody(req, maxBytes) {
@@ -174,11 +328,15 @@ function readBody(req) {
   });
 }
 
+function readFormBody(req) {
+  return readLimitedBody(req, MAX_BODY_BYTES).then(raw => new URLSearchParams(raw));
+}
+
 // -------------------------------------------------------------
 // ROUTING
 // -------------------------------------------------------------
 
-async function route(req, res, deps) {
+async function route(req, res, ctx) {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -206,21 +364,155 @@ async function route(req, res, deps) {
     return sendAsset(res, 'public.js');
   }
 
-  // --- everything below is the control panel ---
-  if (!adminAllowed(req)) {
-    return sendJson(res, 403, {
-      error: 'The control panel only answers requests from a private network address.'
+  const settings = db.getSettings();
+  const displayName = settings.displayName || DEFAULT_DISPLAY_NAME;
+  const panelGuild = resolvePanelGuildSync(ctx.deps.client, settings.announcementsChannel);
+  const panelGuildName = panelGuild?.name || '';
+  const allowRemote = String(process.env.WEB_ALLOW_REMOTE).toLowerCase() === 'true';
+  const external = isExternalRequest(req, settings.panelUrl);
+
+  // --- sign-in link redemption & sign-out ---
+  // GET /login never consumes the token so Discord's link previewer and browser
+  // prefetches cannot burn a single-use link before the person taps Continue.
+  if (pathname === '/login') {
+    if (req.method === 'GET') {
+      const token = url.searchParams.get('t') || '';
+      return send(res, 200, 'text/html; charset=utf-8', renderLoginPage({ displayName, token }));
+    }
+    if (req.method === 'POST') {
+      let params;
+      try {
+        params = await readFormBody(req);
+      } catch (err) {
+        return send(res, 400, 'text/html; charset=utf-8', renderLoginErrorPage({ displayName, message: err.message }));
+      }
+      const token = params.get('t') || '';
+      const redeemed = ctx.tokenStore.redeem(token);
+      if (!redeemed) {
+        return send(res, 400, 'text/html; charset=utf-8', renderLoginErrorPage({
+          displayName,
+          message: 'This link has expired. Run /panel in Discord for a new one.'
+        }));
+      }
+      if (!ctx.signingKey) {
+        return send(res, 503, 'text/html; charset=utf-8', renderLoginErrorPage({
+          displayName,
+          message: "Remote access isn't available right now."
+        }));
+      }
+
+      const access = await checkPanelAccess({
+        userId: redeemed.userId,
+        settings,
+        lookupMember: ctx.lookupMember,
+        cache: ctx.accessCache,
+        bypassCache: true
+      });
+      if (!access.allowed) {
+        const status = access.reason === 'discord_error' ? 503 : 403;
+        return send(res, status, 'text/html; charset=utf-8', renderSignedOutPage({
+          displayName,
+          guildName: access.guildName || panelGuildName,
+          reason: access.reason,
+          roleName: access.roleName
+        }));
+      }
+
+      const cookieValue = signSession(redeemed.userId, ctx.signingKey);
+      return sendRedirect(res, '/', {
+        'Set-Cookie': formatSessionCookie(cookieValue, { secure: isSecurePanelUrl(settings.panelUrl) })
+      });
+    }
+  }
+
+  if (pathname === '/logout' && req.method === 'POST') {
+    if (!allowRemote && external && !originMatchesPanelUrl(req, settings.panelUrl)) {
+      return sendJson(res, 403, { error: 'Cross-site request blocked: Origin does not match the configured panel address.' });
+    }
+    return sendRedirect(res, '/', {
+      'Set-Cookie': formatClearSessionCookie({ secure: isSecurePanelUrl(settings.panelUrl) })
     });
   }
 
+  // --- everything below is the control panel ---
+  let session = null;
+  const extraHeaders = {};
+
+  if (!allowRemote && external) {
+    let denyReason = null;
+    let denyGuild = panelGuildName;
+    let denyRole = null;
+
+    if (!ctx.signingKey) {
+      denyReason = 'unavailable';
+    } else {
+      const cookies = parseCookies(req.headers.cookie);
+      const verified = verifySession(cookies[SESSION_COOKIE], ctx.signingKey);
+      if (!verified) {
+        denyReason = 'signed_out';
+      } else {
+        const access = await checkPanelAccess({
+          userId: verified.uid,
+          settings,
+          lookupMember: ctx.lookupMember,
+          cache: ctx.accessCache,
+          bypassCache: false
+        });
+        if (!access.allowed) {
+          denyReason = access.reason;
+          denyGuild = access.guildName || panelGuildName;
+          denyRole = access.roleName || null;
+        } else {
+          session = { uid: verified.uid, displayName: access.displayName || 'Member' };
+          if (verified.shouldRenew) {
+            const fresh = signSession(verified.uid, ctx.signingKey);
+            extraHeaders['Set-Cookie'] = formatSessionCookie(fresh, {
+              secure: isSecurePanelUrl(settings.panelUrl)
+            });
+          }
+        }
+      }
+    }
+
+    if (denyReason) {
+      const isDiscordErr = denyReason === 'discord_error';
+      const status = isDiscordErr ? 503 : 401;
+      if (pathname === '/api' || pathname.startsWith('/api/')) {
+        return sendJson(
+          res,
+          status,
+          isDiscordErr
+            ? { error: "Can't reach Discord right now. Try again in a moment." }
+            : { error: 'Sign in required. Run /panel in Discord for a new link.', signedOut: true }
+        );
+      }
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+        return send(res, status, 'text/html; charset=utf-8', renderSignedOutPage({
+          displayName,
+          guildName: denyGuild,
+          reason: denyReason,
+          roleName: denyRole
+        }));
+      }
+      return send(res, status, 'text/plain; charset=utf-8',
+        isDiscordErr ? "Can't reach Discord right now." : 'Sign in required.');
+    }
+
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !originMatchesPanelUrl(req, settings.panelUrl)) {
+      return sendJson(res, 403, {
+        error: 'Cross-site request blocked: Origin does not match the configured panel address.'
+      });
+    }
+  }
+
   if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
-    return sendAsset(res, 'admin.html');
+    return sendAsset(res, 'admin.html', 200, extraHeaders);
   }
   // search.js is imported by app.js as an ES module, and imported again by the
   // Discord command layer, so both surfaces rank search results identically.
   if (req.method === 'GET' &&
       (pathname === '/app.css' || pathname === '/app.js' || pathname === '/search.js')) {
-    return sendAsset(res, pathname.slice(1));
+    return sendAsset(res, pathname.slice(1), 200, extraHeaders);
   }
 
   if (pathname === '/api' || pathname.startsWith('/api/')) {
@@ -236,19 +528,21 @@ async function route(req, res, deps) {
           body = await readBody(req);
         }
       } catch (err) {
-        return sendJson(res, 400, { error: err.message });
+        return sendJson(res, 400, { error: err.message }, extraHeaders);
       }
     }
     const result = await handleApi({
       method: req.method,
       segments: pathname.split('/').filter(Boolean).slice(1),
       body,
-      deps
+      deps: ctx.apiDeps,
+      session,
+      external: !allowRemote && external
     });
-    return sendJson(res, result.status, result.payload);
+    return sendJson(res, result.status, result.payload, extraHeaders);
   }
 
-  return send(res, 404, 'text/plain; charset=utf-8', 'Not found');
+  return send(res, 404, 'text/plain; charset=utf-8', 'Not found', extraHeaders);
 }
 
 // -------------------------------------------------------------
@@ -286,8 +580,23 @@ export function startWebServer(deps = {}) {
   // because the container's loopback is its own.
   const host = process.env.WEB_HOST || '0.0.0.0';
 
+  const botToken = deps.botToken !== undefined ? deps.botToken : process.env.DISCORD_TOKEN;
+  const signingKey = deps.signingKey ?? deriveSigningKey(botToken);
+  const accessCache = deps.accessCache || createAccessCache();
+  const tokenStore = deps.tokenStore || defaultTokenStore;
+  const lookupMember = deps.lookupMember || createMemberLookup(deps.client);
+
+  const apiDeps = {
+    ...deps,
+    onAccessSettingsChanged: () => {
+      accessCache.clear();
+      deps.onAccessSettingsChanged?.();
+    }
+  };
+  const ctx = { deps, apiDeps, signingKey, accessCache, tokenStore, lookupMember };
+
   const server = http.createServer((req, res) => {
-    route(req, res, deps).catch(err => {
+    route(req, res, ctx).catch(err => {
       console.error('Web request failed:', err);
       if (!res.headersSent) sendJson(res, 500, { error: 'Internal server error.' });
       else res.end();
@@ -312,6 +621,10 @@ export function startWebServer(deps = {}) {
     console.log(`🌐 Web control panel listening on http://${host}:${port}`);
     console.log(`   • Control panel: http://localhost:${port}/`);
     console.log(`   • Public page:   http://localhost:${port}/public`);
+    const settings = db.getSettings();
+    if (settings.panelUrl) {
+      console.log(`   • Remote access: ${settings.panelUrl} (${describeAccessRule(settings, deps.client)})`);
+    }
     if (String(process.env.WEB_ALLOW_REMOTE).toLowerCase() === 'true') {
       console.warn('   ⚠️  WEB_ALLOW_REMOTE=true: the panel answers any address. Put auth in front of it.');
     }

@@ -68,8 +68,8 @@ ok('addDaysIso survives DST, year rollover, and leap day');
 console.log('\n3. Permission gates');
 const MANAGE_GUILD = '32', ADMIN = '8';
 const byName = Object.fromEntries(commands.map(c => [c.name, c]));
-assert.equal(commands.length, 6, 'six top-level commands');
-const expect = { update: MANAGE_GUILD, admin: ADMIN, schedule: null, help: null, player: null, games: null };
+assert.equal(commands.length, 7, 'seven top-level commands');
+const expect = { update: MANAGE_GUILD, admin: ADMIN, schedule: null, help: null, player: null, games: null, panel: null };
 for (const [name, want] of Object.entries(expect)) {
   const got = byName[name].default_member_permissions ?? null;
   assert.equal(got, want, `${name}: expected ${want}, got ${got}`);
@@ -78,7 +78,7 @@ const subs = (n) => byName[n].options.filter(o => o.type === 1).map(o => o.name)
 assert.deepEqual(subs('update'), ['new', 'add', 'done', 'swap', 'edit', 'clear']);
 assert.deepEqual(subs('admin'), ['setup', 'status', 'scan', 'config']);
 assert.deepEqual(subs('player'), ['add', 'remove', 'toggle', 'link', 'list']);
-ok('13 commands collapsed to 6: /update gated to Manage Server, /admin to Administrator, 4 public');
+ok('top-level commands: /update gated to Manage Server, /admin to Administrator, 5 public');
 
 // The destructive path must be its own verb, never a default argument value.
 const updNew = byName.update.options.find(o => o.name === 'new');
@@ -181,7 +181,7 @@ ok(`all ${legacyIds.length} pre-upgrade component IDs still route (buttons alrea
 for (const id of [
   cid('claim', 'take', 7), cid('host', 'out', 7), cid('checkin', 'skip', 7),
   cid('checkin', 'search', 7), cid('checkin', 'pick', 7),
-  cid('checkin', 'finish', 7), cid('checkin', 'query', 7)
+  cid('checkin', 'finish', 7), cid('checkin', 'query', 7), cid('panel', 'open')
 ]) {
   assert.ok(allRoutes.has(parseCid(id).key), `built id "${id}" has no route`);
 }
@@ -223,6 +223,7 @@ assert.equal(resolveAction(fakeInteraction('admin', 'config')), 'admin:config');
 assert.equal(resolveAction(fakeInteraction('player', 'list')), 'player:list');
 assert.equal(resolveAction(fakeInteraction('schedule')), 'schedule');
 assert.equal(resolveAction(fakeInteraction('help')), 'help');
+assert.equal(resolveAction(fakeInteraction('panel')), 'panel');
 ok('resolveAction produces the same keys the dispatch table is built from');
 
 // ---------- 7. PURE FUNCTIONS ----------

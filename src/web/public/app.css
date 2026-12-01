@@ -112,6 +112,15 @@ header {
   font-size: .82rem;
   white-space: nowrap;
 }
+.head .session-info {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  font-size: .82rem;
+  white-space: nowrap;
+}
+.head .session-info[hidden] { display: none; }
+.head .inline-form { display: inline; margin: 0; }
 
 /* Status is a single line of text with a dot, not a banner. A permanent
    banner for a normal state trains you to ignore banners. */
@@ -414,6 +423,7 @@ input[type="checkbox"] { width: 1rem; height: 1rem; accent-color: var(--accent);
 /* ── forms ───────────────────────────────────────────────────────────────── */
 
 .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.field[hidden] { display: none; }
 .field > label, .field-label {
   font-size: .78rem;
   font-weight: 560;

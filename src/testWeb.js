@@ -892,6 +892,355 @@ try {
   assert.ok(archived.some(f => f.endsWith('.json')), 'and JSON runs as JSON pages');
   ok('the library is stored apart from db.json, with its raw source kept and capped');
 
+  // ---------- 17. REMOTE ACCESS & DISCORD SIGN-IN ----------
+  console.log('\n17. Remote access & Discord sign-in');
+  const http = await import('node:http');
+  const {
+    SESSION_RENEW_AFTER_SEC,
+    SESSION_TTL_SEC,
+    createTokenStore,
+    deriveSigningKey,
+    signSession
+  } = await import('./web/auth.js');
+
+  const AUTH_PORT = 8798;
+  const AUTH_TOKEN = 'test-discord-bot-token-for-web';
+  const authKey = deriveSigningKey(AUTH_TOKEN);
+  const wrongKey = deriveSigningKey('a-different-discord-bot-token');
+  const authTokens = createTokenStore();
+
+  // Fixtures keyed by user ID (never call order).
+  const fakeGuild = {
+    id: '900000000000000001',
+    name: 'Dice Monster Club',
+    roles: {
+      cache: new Map([
+        ['900000000000000001', { id: '900000000000000001', name: '@everyone', position: 0, managed: false }],
+        ['900000000000000099', { id: '900000000000000099', name: 'BotManaged', position: 20, managed: true }],
+        ['900000000000000010', { id: '900000000000000010', name: 'Game Crew', position: 5, managed: false }],
+        ['900000000000000011', { id: '900000000000000011', name: 'Guests', position: 1, managed: false }]
+      ])
+    }
+  };
+  const fakeClient = {
+    isReady: () => true,
+    channels: {
+      cache: new Map([['100000000000000009', { id: '100000000000000009', guild: fakeGuild }]])
+    },
+    guilds: { cache: new Map([[fakeGuild.id, fakeGuild]]) }
+  };
+  const membersById = {
+    '100000000000000001': { id: '100000000000000001', displayName: 'Alice', roles: ['900000000000000010'] },
+    '100000000000000002': { id: '100000000000000002', displayName: 'Bob', roles: [] }
+  };
+  let discordDown = false;
+  const lookupMember = async (userId) => {
+    if (discordDown) throw new Error('Discord gateway unreachable');
+    const guildRoles = new Map(
+      [...fakeGuild.roles.cache.values()]
+        .filter(r => r.id !== fakeGuild.id)
+        .map(r => [r.id, r.name])
+    );
+    return {
+      member: membersById[userId] || null,
+      guildName: fakeGuild.name,
+      guildRoles
+    };
+  };
+
+  function authReq(method, reqPath, { headers = {}, body = null } = {}) {
+    return new Promise((resolve, reject) => {
+      const payload = body === null
+        ? null
+        : (typeof body === 'string' ? body : JSON.stringify(body));
+      const reqHeaders = { ...headers };
+      if (payload !== null && !Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-type')) {
+        reqHeaders['Content-Type'] = 'application/json';
+      }
+      if (payload !== null) reqHeaders['Content-Length'] = Buffer.byteLength(payload);
+      const r = http.request({
+        hostname: '127.0.0.1',
+        port: AUTH_PORT,
+        method,
+        path: reqPath,
+        headers: reqHeaders
+      }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try { json = JSON.parse(text); } catch { /* HTML/text */ }
+          resolve({ status: res.statusCode, headers: res.headers, text, json });
+        });
+      });
+      r.on('error', reject);
+      if (payload !== null) r.write(payload);
+      r.end();
+    });
+  }
+
+  const prevPort = process.env.WEB_PORT;
+  const prevAllowRemote = process.env.WEB_ALLOW_REMOTE;
+  process.env.WEB_PORT = String(AUTH_PORT);
+  delete process.env.WEB_ALLOW_REMOTE;
+  const authServer = startWebServer({
+    client: fakeClient,
+    botToken: AUTH_TOKEN,
+    tokenStore: authTokens,
+    lookupMember
+  });
+  await new Promise(resolve => authServer.once('listening', resolve));
+  if (prevPort === undefined) delete process.env.WEB_PORT;
+  else process.env.WEB_PORT = prevPort;
+
+  try {
+    // panelUrl validation: rejects non-https (except localhost), stores origin only
+    const badHttp = await authReq('PATCH', '/api/settings', { body: { panelUrl: 'http://games.example.com' } });
+    assert.equal(badHttp.status, 400);
+    assert.match(badHttp.json.error, /https:\/\//);
+
+    const localOk = await authReq('PATCH', '/api/settings', { body: { panelUrl: 'http://localhost:8798/ignored' } });
+    assert.equal(localOk.status, 200);
+    assert.equal(localOk.json.settings.panelUrl, 'http://localhost:8798');
+
+    const httpsOk = await authReq('PATCH', '/api/settings', {
+      body: {
+        announcementsChannel: '100000000000000009',
+        panelUrl: 'https://games.example.com/some/path?x=1',
+        panelAccess: 'everyone',
+        panelRoleId: ''
+      }
+    });
+    assert.equal(httpsOk.status, 200);
+    assert.equal(httpsOk.json.settings.panelUrl, 'https://games.example.com', 'stores origin only');
+    assert.equal(httpsOk.json.remoteAccess.guildName, 'Dice Monster Club');
+    assert.equal(httpsOk.json.remoteAccess.editable, true, 'LAN requests can edit remote access');
+    assert.deepEqual(httpsOk.json.remoteAccess.roles, [
+      { id: '900000000000000010', name: 'Game Crew' },
+      { id: '900000000000000011', name: 'Guests' }
+    ], 'roles exclude @everyone and managed roles, sorted highest first');
+    ok('panelUrl validates https/localhost and stores origin only; LAN state exposes guild roles');
+
+    // Direct LAN still needs no cookie; /public, /schedule.json, /healthz stay open externally
+    assert.equal((await authReq('GET', '/')).status, 200, 'direct LAN needs no cookie');
+    assert.equal((await authReq('GET', '/api/state')).status, 200);
+    for (const openPath of ['/public', '/public.js', '/schedule.json', '/healthz']) {
+      const openRes = await authReq('GET', openPath, { headers: { 'CF-Connecting-IP': '203.0.113.9' } });
+      assert.equal(openRes.status, 200, `${openPath} stays open on external requests`);
+    }
+    ok('direct LAN needs no cookie and /public + /schedule.json + /healthz stay unauthenticated');
+
+    // Private-address request carrying CF-Connecting-IP, X-Forwarded-For, or Host matching panelUrl
+    // with no cookie must get 401/signed-out, NOT the panel.
+    for (const [label, headers] of [
+      ['CF-Connecting-IP', { 'CF-Connecting-IP': '203.0.113.9' }],
+      ['X-Forwarded-For', { 'X-Forwarded-For': '203.0.113.9' }],
+      ['Host matching panelUrl', { Host: 'games.example.com' }]
+    ]) {
+      const page = await authReq('GET', '/', { headers });
+      assert.equal(page.status, 401, `${label}: / should return 401`);
+      assert.ok(page.text.includes('/panel'), `${label}: signed-out page points to /panel`);
+      assert.ok(page.text.includes('Dice Monster Club'), `${label}: signed-out page names the server`);
+      assert.ok(!page.text.includes('id="app-name"'), `${label}: must not leak the panel shell`);
+      assert.equal(/<script\b/i.test(page.text), false, `${label}: signed-out page has no script tags`);
+
+      const asset = await authReq('GET', '/app.js', { headers });
+      assert.equal(asset.status, 401, `${label}: /app.js should return 401`);
+
+      const api = await authReq('GET', '/api/state', { headers });
+      assert.equal(api.status, 401, `${label}: /api/state should return 401`);
+      assert.equal(api.json.signedOut, true, `${label}: /api/state signals signedOut`);
+    }
+    ok('CF-Connecting-IP, X-Forwarded-For, and Host matching panelUrl all trigger the 401 gate');
+
+    // GET /login?t= renders Continue form without consuming the token; first POST sets cookie; second POST fails
+    const loginTok = authTokens.mint('100000000000000001');
+    const get1 = await authReq('GET', `/login?t=${encodeURIComponent(loginTok)}`, {
+      headers: { 'CF-Connecting-IP': '203.0.113.9' }
+    });
+    const get2 = await authReq('GET', `/login?t=${encodeURIComponent(loginTok)}`, {
+      headers: { 'CF-Connecting-IP': '203.0.113.9' }
+    });
+    assert.equal(get1.status, 200);
+    assert.equal(get2.status, 200);
+    assert.ok(get1.text.includes('Continue'), 'GET /login shows Continue button');
+    assert.equal(/<script\b/i.test(get1.text), false, 'GET /login uses no inline script');
+
+    const post1 = await authReq('POST', '/login', {
+      headers: {
+        'CF-Connecting-IP': '203.0.113.9',
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: `t=${encodeURIComponent(loginTok)}`
+    });
+    assert.equal(post1.status, 303, 'first POST /login redirects');
+    assert.equal(post1.headers.location, '/');
+    const setCookieHeader = Array.isArray(post1.headers['set-cookie'])
+      ? post1.headers['set-cookie'][0]
+      : post1.headers['set-cookie'];
+    assert.ok(setCookieHeader && setCookieHeader.startsWith('gnb_session='), 'sets gnb_session cookie');
+    assert.match(setCookieHeader, /HttpOnly/);
+    assert.match(setCookieHeader, /SameSite=Lax/);
+    assert.match(setCookieHeader, /Secure/);
+    const aliceCookie = setCookieHeader.split(';')[0];
+
+    const post2 = await authReq('POST', '/login', {
+      headers: {
+        'CF-Connecting-IP': '203.0.113.9',
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: `t=${encodeURIComponent(loginTok)}`
+    });
+    assert.equal(post2.status, 400, 'second POST with same token is rejected');
+    assert.match(post2.text, /expired/i);
+    ok('GET /login never consumes the token; first POST signs in and second POST fails');
+
+    // Valid cookie accesses the panel externally; tampered, expired, or wrong-key cookie is refused
+    const extHeaders = { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie };
+    const extPanel = await authReq('GET', '/', { headers: extHeaders });
+    assert.equal(extPanel.status, 200);
+    assert.ok(extPanel.text.includes('id="app-name"'), 'valid cookie gets the panel');
+    const extState = await authReq('GET', '/api/state', { headers: extHeaders });
+    assert.equal(extState.status, 200);
+    assert.equal(extState.json.session.displayName, 'Alice');
+    assert.equal(extState.json.remoteAccess.editable, false, 'external sessions see remote access read-only');
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expiredVal = signSession('100000000000000001', authKey, nowSec - SESSION_TTL_SEC - 10);
+    const wrongKeyVal = signSession('100000000000000001', wrongKey, nowSec);
+    const tamperedVal = aliceCookie.slice('gnb_session='.length).replace(/^./, c => (c === 'A' ? 'B' : 'A'));
+    for (const [label, val] of [
+      ['tampered', tamperedVal],
+      ['expired', expiredVal],
+      ['wrong-key', wrongKeyVal]
+    ]) {
+      const bad = await authReq('GET', '/api/state', {
+        headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: `gnb_session=${val}` }
+      });
+      assert.equal(bad.status, 401, `${label} cookie must be refused`);
+    }
+
+    // Sliding renewal: a cookie older than 1 day gets reissued on response
+    const agingVal = signSession('100000000000000001', authKey, nowSec - SESSION_RENEW_AFTER_SEC - 60);
+    const renewed = await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: `gnb_session=${agingVal}` }
+    });
+    assert.equal(renewed.status, 200);
+    assert.ok(renewed.headers['set-cookie'], 'cookie older than 1 day is reissued');
+    ok('valid cookie grants external access, slides after 1 day, and bad cookies are refused');
+
+    // Access rules end-to-end (everyone / role / off / deleted role / cache invalidation / fail-closed)
+    const bobCookie = `gnb_session=${signSession('100000000000000002', authKey)}`;
+    const strangerCookie = `gnb_session=${signSession('999999999999999999', authKey)}`;
+
+    // everyone: Alice & Bob allowed, stranger refused
+    assert.equal((await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: bobCookie }
+    })).status, 200, 'everyone allows Bob (server member)');
+    assert.equal((await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: strangerCookie }
+    })).status, 401, 'everyone refuses a non-member');
+
+    // Switch to role (Game Crew): cache clears immediately, Bob is refused at once, Alice stays allowed
+    assert.equal((await authReq('PATCH', '/api/settings', {
+      body: { panelAccess: 'role', panelRoleId: '900000000000000010' }
+    })).status, 200);
+    assert.equal((await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie }
+    })).status, 200, 'role allows member with role');
+    assert.equal((await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: bobCookie }
+    })).status, 401, 'role immediately refuses cached member without role');
+
+    // Deleted/missing role refuses everyone
+    assert.equal((await authReq('PATCH', '/api/settings', {
+      body: { panelAccess: 'role', panelRoleId: '900000000000099999' }
+    })).status, 200);
+    assert.equal((await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie }
+    })).status, 401, 'missing/deleted role refuses everyone');
+
+    // off refuses everyone
+    assert.equal((await authReq('PATCH', '/api/settings', { body: { panelAccess: 'off' } })).status, 200);
+    assert.equal((await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie }
+    })).status, 401, 'off refuses everyone');
+
+    // Restore role access & verify fail-closed when Discord is unreachable
+    assert.equal((await authReq('PATCH', '/api/settings', {
+      body: { panelAccess: 'role', panelRoleId: '900000000000000010' }
+    })).status, 200);
+    discordDown = true;
+    const failApi = await authReq('GET', '/api/state', { headers: extHeaders });
+    assert.equal(failApi.status, 503, 'Discord failure fails closed on /api/*');
+    const failPage = await authReq('GET', '/', { headers: extHeaders });
+    assert.equal(failPage.status, 503, 'Discord failure fails closed on /');
+    assert.match(failPage.text, /Can't reach Discord/i);
+    discordDown = false;
+    assert.equal((await authReq('GET', '/api/state', { headers: extHeaders })).status, 200, 'recovers when Discord returns');
+    ok('access rules (everyone/role/missing-role/off), immediate cache clear, and fail-closed all work');
+
+    // Cross-site write protection (Origin check) + LAN-only remote access settings guard
+    const noOrigin = await authReq('PATCH', '/api/settings', {
+      headers: extHeaders,
+      body: { displayName: 'Blocked' }
+    });
+    assert.equal(noOrigin.status, 403, 'external PATCH without Origin is refused');
+
+    const badOrigin = await authReq('PATCH', '/api/settings', {
+      headers: { ...extHeaders, Origin: 'https://evil.example.com' },
+      body: { displayName: 'Blocked' }
+    });
+    assert.equal(badOrigin.status, 403, 'external PATCH with mismatched Origin is refused');
+
+    const goodOrigin = await authReq('PATCH', '/api/settings', {
+      headers: { ...extHeaders, Origin: 'https://games.example.com' },
+      body: { displayName: 'Remote Updated' }
+    });
+    assert.equal(goodOrigin.status, 200, 'external PATCH with matching Origin succeeds');
+    assert.equal(goodOrigin.json.displayName, 'Remote Updated');
+
+    for (const body of [
+      { panelUrl: 'https://other.example.com' },
+      { panelAccess: 'everyone' },
+      { panelRoleId: '900000000000000011' }
+    ]) {
+      const blocked = await authReq('PATCH', '/api/settings', {
+        headers: { ...extHeaders, Origin: 'https://games.example.com' },
+        body
+      });
+      assert.equal(blocked.status, 403, `external session cannot change ${Object.keys(body)[0]}`);
+      assert.match(blocked.json.error, /home network/i);
+    }
+    ok('external writes require matching Origin and remote-access settings stay LAN-only');
+
+    // Sign out clears the cookie (and also enforces Origin when external)
+    assert.equal((await authReq('POST', '/logout', { headers: extHeaders })).status, 403, 'external logout requires Origin');
+    const logout = await authReq('POST', '/logout', {
+      headers: { ...extHeaders, Origin: 'https://games.example.com' }
+    });
+    assert.equal(logout.status, 303);
+    assert.equal(logout.headers.location, '/');
+    const clearedCookie = Array.isArray(logout.headers['set-cookie'])
+      ? logout.headers['set-cookie'][0]
+      : logout.headers['set-cookie'];
+    assert.match(clearedCookie, /Max-Age=0/);
+    ok('POST /logout enforces Origin and clears the session cookie');
+
+    // WEB_ALLOW_REMOTE=true still overrides the external gate
+    process.env.WEB_ALLOW_REMOTE = 'true';
+    const overrideRes = await authReq('GET', '/api/state', {
+      headers: { 'CF-Connecting-IP': '203.0.113.9' }
+    });
+    assert.equal(overrideRes.status, 200, 'WEB_ALLOW_REMOTE=true still allows unauthenticated remote requests');
+    ok('WEB_ALLOW_REMOTE=true escape hatch still works');
+  } finally {
+    if (prevAllowRemote === undefined) delete process.env.WEB_ALLOW_REMOTE;
+    else process.env.WEB_ALLOW_REMOTE = prevAllowRemote;
+    stopWebServer(authServer);
+  }
+
   console.log(`\n✅ ALL WEB TESTS PASSED (${pass} checks) ✅`);
 } finally {
   stopWebServer(server);

@@ -45,6 +45,7 @@ import {
   searchCheckin,
   submitCheckinSearch
 } from './checkin.js';
+import { handlePanelRequest } from './commands/general.js';
 
 // -------------------------------------------------------------
 // 4. INTERACTION ROUTING
@@ -417,6 +418,8 @@ const buttonRoutes = new Map([
   ['host:remove',    hostRemove],
 
   ['claim:take',     claimTake],
+
+  ['panel:open',     (i) => handlePanelRequest(i)],
 
   ...setupButtonRoutes
 ]);
