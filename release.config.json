@@ -1,0 +1,6 @@
+{
+  "after": [
+    "Image: ghcr.io/{repo}:{version} (and :2, :latest once the workflow finishes)",
+    "Update the server: docker compose pull && docker compose up -d"
+  ]
+}

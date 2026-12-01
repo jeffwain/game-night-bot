@@ -21,11 +21,11 @@
     "lint:fix": "eslint src scripts --fix",
     "mimic:sync": "node ../mimic-ui/scripts/sync.mjs src/web/public/mimic --files=reset,tokens,components",
     "mimic:check": "node -e \"if (require('node:fs').existsSync('../mimic-ui/scripts/sync.mjs')) require('node:child_process').execFileSync(process.execPath, ['../mimic-ui/scripts/sync.mjs', 'src/web/public/mimic', '--check'], { stdio: 'inherit' }); else console.log('mimic:check skipped (../mimic-ui not present)');\"",
-    "release:check": "node scripts/release-preflight.js",
+    "release": "node scripts/release/release.mjs",
+    "release:sync": "node ../claude-config/release/sync.mjs scripts/release",
+    "release:kit": "node -e \"if (require('node:fs').existsSync('../claude-config/release/sync.mjs')) require('node:child_process').execFileSync(process.execPath, ['../claude-config/release/sync.mjs', 'scripts/release', '--check'], { stdio: 'inherit' }); else console.log('release:kit skipped (../claude-config not present)');\"",
     "release:doctor": "node scripts/release-doctor.js",
-    "preversion": "node scripts/release-preflight.js && npm run lint && npm test",
-    "postversion": "git push --follow-tags && node scripts/release-posted.js",
-    "verify": "npm run lint && npm test && npm run mimic:check"
+    "verify": "npm run lint && npm test && npm run mimic:check && npm run release:kit"
   },
   "dependencies": {
     "discord.js": "^14.17.3",

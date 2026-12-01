@@ -86,11 +86,6 @@ for (const tag of tags) {
   const pkg = versionAt(commit, 'package.json');
   const lock = lockPackageVersionAt(commit);
   const expected = tag.slice(1);
-  // An annotated tag is its own object; a lightweight tag points straight at
-  // the commit. Only annotated tags carry a message and a tagger date, which
-  // is what `npm version` creates and what the release notes read from.
-  const annotated = git('cat-file', '-t', tag) === 'tag';
-
   const flags = [];
   const cosmetic = [];
   if (pkg !== expected) {
@@ -103,10 +98,6 @@ for (const tag of tags) {
   if (lock !== null && lock !== pkg) {
     flags.push(`package-lock says ${lock}`);
     problems.push({ tag, kind: 'lockfile-drift', expected: pkg, actual: lock, commit: short });
-  }
-  if (!annotated) {
-    cosmetic.push('lightweight tag');
-    notes.push(`${tag} is a lightweight tag; \`npm version\` creates annotated ones. Harmless — it still publishes.`);
   }
 
   rows.push({
@@ -222,15 +213,16 @@ for (const p of problems) {
     console.log('  so there is nowhere to move it to. Either delete the tag:');
     console.log(`      git tag -d ${p.tag} && git push origin :refs/tags/${p.tag}`);
     console.log(`  or release ${p.expected} properly, which creates the tag for you:`);
-    console.log('      npm version <patch|minor|major>');
+    console.log('      npm run release');
   }
   if (p.kind === 'lockfile-drift') {
     console.log(`  ${p.tag} has package.json ${p.expected} but package-lock ${p.actual}; \`npm ci\` fails on that.`);
     console.log('  Run `npm install --package-lock-only` and commit the lockfile.');
   }
   if (p.kind === 'missing-tag') {
-    console.log(`  Nothing was ever released for ${p.tag}. Either tag this commit, or bump again`);
-    console.log('  with `npm version <patch|minor|major>`, which tags and pushes in one step.');
+    console.log(`  Nothing was ever released for ${p.tag}. Release it from this commit with`);
+    console.log(`      gh release create ${p.tag} --target HEAD --generate-notes`);
+    console.log('  or release the next version with `npm run release`.');
   }
   if (p.kind === 'remote-divergence') {
     console.log(`  ${p.tag} points at different commits here and on origin. Origin is what built`);
@@ -244,8 +236,9 @@ for (const p of problems) {
     console.log('      git fetch --tags');
   }
   if (p.kind === 'never-pushed') {
-    console.log(`  ${p.tag} only exists on your machine, so no release ever ran for it:`);
-    console.log(`      git push origin ${p.tag}`);
+    console.log(`  ${p.tag} only exists on your machine, so no release ever ran for it. Publish it:`);
+    console.log(`      gh release create ${p.tag} --verify-tag --generate-notes`);
+    console.log('  (that pushes the tag and starts the release workflow).');
   }
   console.log('');
 }

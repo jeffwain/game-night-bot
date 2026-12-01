@@ -1,8 +1,8 @@
 // Tests for the release guards themselves.
 //
-// release-preflight.js and release-doctor.js exist to stop a bad release, so a
-// silent regression in them is worse than not having them: you would trust a
-// green preflight that no longer checks anything. Each case below builds a
+// release-doctor.js exists to catch a bad release, so a silent regression in
+// it is worse than not having it: you would trust a green audit that no longer
+// checks anything. Each case below builds a
 // throwaway git repo in a specific broken shape and asserts the guard fires,
 // with the message that tells you what to do.
 //
@@ -85,37 +85,7 @@ try {
     writeVersions(d, '1.0.0');
     commit(d, 'v1.0.0');
     git(d, 'tag', '-a', 'v1.0.0', '-m', 'v1.0.0');
-    expect('a healthy repo passes preflight', d, 'release-preflight.js', 0, 'Release preflight passed');
     expect('a healthy repo passes the doctor', d, 'release-doctor.js', 0, 'Every tag agrees');
-  }
-
-  // ----------------------------------------------------- 2. wrong branch
-  {
-    const d = newRepo('branch');
-    writeVersions(d, '1.0.0');
-    commit(d, 'init');
-    git(d, 'switch', '-q', '-c', 'feature');
-    expect('releasing off the release branch is refused', d, 'release-preflight.js', 1, 'not "main"');
-  }
-
-  // ------------------------------------------------------- 3. dirty tree
-  {
-    const d = newRepo('dirty');
-    writeVersions(d, '1.0.0');
-    commit(d, 'init');
-    writeFileSync(path.join(d, 'scratch.txt'), 'wip\n');
-    expect('a dirty working tree is refused', d, 'release-preflight.js', 1, 'uncommitted changes');
-  }
-
-  // ---------------------------------------------------- 4. lockfile drift
-  // Editing a version by hand touches package.json and forgets the lockfile;
-  // `npm ci` then fails in CI at the install step, before any of our checks.
-  {
-    const d = newRepo('lockdrift');
-    writeVersions(d, '1.1.0', '1.0.0');
-    commit(d, 'hand-edited the version');
-    expect('lockfile drift is refused', d, 'release-preflight.js', 1, 'package-lock.json is 1.0.0');
-    expect('lockfile drift names the fix', d, 'release-preflight.js', 1, 'npm install --package-lock-only');
   }
 
   // ----------------------------------------- 5. a tag naming the wrong commit
@@ -144,65 +114,10 @@ try {
     git(d, 'tag', '-a', 'v1.1.0', '-m', 'v1.1.0');   // tagged before bumping
     writeVersions(d, '1.1.0');
     commit(d, 'bump to 1.1.0');
-    expect('preflight refuses to bump over a dead tag', d, 'release-preflight.js', 1, 'can never publish');
-    expect('preflight sends you to the doctor', d, 'release-preflight.js', 1, 'release:doctor');
-    // and the doctor names the commit that would fix it
+    // The doctor names the commit that would fix it.
     const head = git(d, 'rev-parse', '--short', 'HEAD');
     expect('the doctor names the commit to move the tag to', d, 'release-doctor.js', 1,
       `git tag -a v1.1.0 ${head}`);
-  }
-
-  // ---------------------------------------------------- 6. behind the remote
-  {
-    const d = newRepo('behind');
-    writeVersions(d, '1.0.0');
-    commit(d, 'init');
-    const bare = path.join(ROOT, 'behind-origin.git');
-    // -b main matters: a bare repo otherwise defaults HEAD to master, the
-    // clone below lands on the wrong branch, and the push never moves main.
-    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { stdio: 'ignore' });
-    git(d, 'remote', 'add', 'origin', bare);
-    git(d, 'push', '-q', '-u', 'origin', 'main');
-
-    const clone = path.join(ROOT, 'behind-clone');
-    execFileSync('git', ['clone', '-q', bare, clone], { stdio: 'ignore' });
-    git(clone, 'config', 'user.email', 'other@example.com');
-    git(clone, 'config', 'user.name', 'Someone Else');
-    writeFileSync(path.join(clone, 'later.txt'), 'theirs\n');
-    commit(clone, 'someone else pushed first');
-    git(clone, 'push', '-q');
-
-    expect('releasing from behind origin is refused', d, 'release-preflight.js', 1, 'behind');
-  }
-
-  // -------------------------------------------- 6b. origin unreachable
-  // Being unable to fetch must WARN, never block: releasing offline is legal,
-  // and the tag pushes fine later. The warning has to say what git actually
-  // said, though -- a bare "could not reach origin" on a machine with working
-  // network sent someone looking in the wrong place once.
-  {
-    const d = newRepo('unreachable');
-    writeVersions(d, '1.0.0');
-    commit(d, 'v1.0.0');
-    git(d, 'tag', '-a', 'v1.0.0', '-m', 'v1.0.0');
-    // A remote that cannot possibly resolve, wired up as a real upstream.
-    const bare = path.join(ROOT, 'gone-origin.git');
-    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { stdio: 'ignore' });
-    git(d, 'remote', 'add', 'origin', bare);
-    git(d, 'push', '-q', '-u', 'origin', 'main');
-    rmSync(bare, { recursive: true, force: true });   // origin disappears
-
-    const { code, out } = run(d, 'release-preflight.js');
-    if (code !== 0) {
-      failures.push(`an unreachable origin must not block a release\n    exited ${code}\n${indent(out)}`);
-    } else if (!out.includes('Could not fetch from origin')) {
-      failures.push(`an unreachable origin must warn\n${indent(out)}`);
-    } else if (!out.includes('git said:')) {
-      failures.push(`the warning must quote git's own error\n${indent(out)}`);
-    } else {
-      console.log('  PASS  an unreachable origin warns with git\'s reason and does not block');
-      pass++;
-    }
   }
 
   // ------------------------------------------ 6c. tags disagreeing with origin
@@ -226,10 +141,6 @@ try {
     git(d, 'push', '-q', 'origin', 'v1.0.0');
     git(d, 'tag', '-f', 'v1.0.0', first);    // local now disagrees with origin
 
-    expect('a tag disagreeing with origin blocks the release', d, 'release-preflight.js', 1,
-      'local tags disagree with origin');
-    expect('and it is not misreported as a network failure', d, 'release-preflight.js', 1,
-      'git fetch --tags --force');
     expect('the doctor shows both sides', d, 'release-doctor.js', 1, 'on origin');
   }
 
@@ -262,7 +173,6 @@ try {
     git(d, 'push', '-q', 'origin', 'v1.0.0');
 
     expect('tags matching origin pass cleanly', d, 'release-doctor.js', 0, 'matches origin');
-    expect('and preflight is happy', d, 'release-preflight.js', 0, 'Release preflight passed');
   }
 
   // ------------------------------- 6f. committing after a release is not an error
@@ -292,13 +202,13 @@ try {
   }
 
   // --------------------------------------------------- 8. lightweight tag
-  // Cosmetic only: it publishes fine, so it must not fail the audit.
+  // gh release create makes lightweight tags, so they're the normal case now.
   {
     const d = newRepo('lightweight');
     writeVersions(d, '1.0.0');
     commit(d, 'v1.0.0');
     git(d, 'tag', 'v1.0.0');
-    expect('a lightweight tag is a note, not a failure', d, 'release-doctor.js', 0, 'lightweight tag');
+    expect('a lightweight tag passes', d, 'release-doctor.js', 0, 'Every tag agrees');
   }
 
   if (failures.length > 0) {

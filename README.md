@@ -186,8 +186,14 @@ npm start          # bot + panel
 npm run web        # panel only, no Discord
 ```
 
-Releases: `npm version patch` (or `minor` / `major`). Preflight, tag, and
-publish are wired to that one command.
+Releases: `npm run release`. It asks patch, minor or major, runs
+`npm run verify`, opens `release-notes.md` for the notes, then commits
+"Release vX.Y.Z", pushes and publishes the GitHub release. Publishing starts
+the Release workflow, which builds the image; the command waits for it.
+`npm run release -- --dry-run` does everything short of the commit. Needs `gh`
+signed in. The command lives in `scripts/release/`, synced from
+`../claude-config/release` with `npm run release:sync`; don't edit it here.
+`npm run release:doctor` audits every tag against its commit.
 
 ## License
 
