@@ -47,8 +47,15 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
-  '.json': 'application/json; charset=utf-8'
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2'
 };
+
+// The synced Mimic UI files and the self-hosted Merriweather cuts.
+const STYLE_ASSETS = [
+  /^\/mimic\/mimic-(reset|tokens|components)\.css$/,
+  /^\/fonts\/merriweather\/merriweather-latin(-ext)?-(400-normal|400-italic|900-normal)\.woff2$/
+];
 
 // Read-once cache. In a running container these files never change, so the
 // alternative is a disk hit on every page load for no benefit.
@@ -101,95 +108,18 @@ function renderAuthPage({ title, heading, bodyHtml, hintHtml = '' }) {
 <meta name="color-scheme" content="light dark">
 <title>${escHtml(title)}</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>&#127922;</text></svg>">
-<style>
-  :root {
-    color-scheme: light dark;
-    --bg: #f4f5f7;
-    --panel: #ffffff;
-    --panel-2: #f7f8fa;
-    --line: #e2e5ea;
-    --ink: #16191d;
-    --ink-2: #4a515b;
-    --ink-dim: #6b7480;
-    --accent: #4f46e5;
-    --accent-ink: #ffffff;
-    --r-sm: 6px;
-    --r-lg: 14px;
-    --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #101216;
-      --panel: #191c21;
-      --panel-2: #1f2329;
-      --line: #2c313a;
-      --ink: #e9ecf1;
-      --ink-2: #b6bdc8;
-      --ink-dim: #8d96a3;
-      --accent: #8b83ff;
-      --accent-ink: #14121f;
-      --shadow: none;
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    display: grid;
-    place-items: center;
-    padding: 1.5rem 1rem;
-    background: var(--bg);
-    color: var(--ink);
-    font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  main {
-    width: 100%;
-    max-width: 26rem;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    box-shadow: var(--shadow);
-    padding: 1.5rem;
-  }
-  h1 {
-    margin: 0 0 .5rem;
-    font-size: 1.15rem;
-    font-weight: 650;
-    letter-spacing: -.01em;
-  }
-  p { margin: 0 0 1rem; color: var(--ink-2); }
-  p:last-child { margin-bottom: 0; }
-  .hint { font-size: .84rem; color: var(--ink-dim); margin-top: .85rem; }
-  code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: .9em;
-    background: var(--panel-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    padding: .05rem .35rem;
-    color: var(--ink);
-  }
-  .btn {
-    display: inline-block;
-    font: inherit;
-    font-weight: 600;
-    background: var(--accent);
-    color: var(--accent-ink);
-    border: 1px solid var(--accent);
-    border-radius: var(--r-sm);
-    padding: .5rem 1.1rem;
-    cursor: pointer;
-  }
-  .btn:hover { filter: brightness(1.08); }
-  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-</style>
+<link rel="stylesheet" href="mimic/mimic-reset.css">
+<link rel="stylesheet" href="mimic/mimic-tokens.css">
+<link rel="stylesheet" href="mimic/mimic-components.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <main>
-    <h1>${escHtml(heading)}</h1>
-    ${bodyHtml}
-    ${hintHtml ? `<p class="hint">${hintHtml}</p>` : ''}
+  <main class="auth-page">
+    <div class="auth-body">
+      <h1 class="plate plate-banner">${escHtml(heading)}</h1>
+      ${bodyHtml}
+      ${hintHtml ? `<p class="form-hint">${hintHtml}</p>` : ''}
+    </div>
   </main>
 </body>
 </html>`;
@@ -202,7 +132,7 @@ function renderLoginPage({ displayName, token }) {
     bodyHtml: `<p>Press Continue to open the control panel.</p>
     <form method="POST" action="/login">
       <input type="hidden" name="t" value="${escHtml(token)}">
-      <button type="submit" class="btn">Continue</button>
+      <button type="submit" class="mimic-button mimic-button-primary">Continue</button>
     </form>`,
     hintHtml: 'This link works once and signs you in for 30 days.'
   });
@@ -363,6 +293,12 @@ async function route(req, res, ctx) {
   if (req.method === 'GET' && pathname.endsWith('/public.js')) {
     return sendAsset(res, 'public.js');
   }
+  // Styling only, so it is served before the sign-in gate: the sign-in pages
+  // wear the panel's look too. Exact names rather than a folder serve, so
+  // nothing else dropped into these folders is ever reachable.
+  if (req.method === 'GET' && (pathname === '/app.css' || STYLE_ASSETS.some(re => re.test(pathname)))) {
+    return sendAsset(res, pathname.slice(1));
+  }
 
   const settings = db.getSettings();
   const displayName = settings.displayName || DEFAULT_DISPLAY_NAME;
@@ -510,8 +446,7 @@ async function route(req, res, ctx) {
   }
   // search.js is imported by app.js as an ES module, and imported again by the
   // Discord command layer, so both surfaces rank search results identically.
-  if (req.method === 'GET' &&
-      (pathname === '/app.css' || pathname === '/app.js' || pathname === '/search.js')) {
+  if (req.method === 'GET' && (pathname === '/app.js' || pathname === '/search.js')) {
     return sendAsset(res, pathname.slice(1), 200, extraHeaders);
   }
 

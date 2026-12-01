@@ -7,428 +7,371 @@
 <meta name="color-scheme" content="light dark">
 <title>Game Night</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>&#127922;</text></svg>">
+<link rel="stylesheet" href="mimic/mimic-reset.css">
+<link rel="stylesheet" href="mimic/mimic-tokens.css">
+<link rel="stylesheet" href="mimic/mimic-components.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 
-<header>
-  <div class="shell head">
-    <h1 id="app-name">Game Night</h1>
-    <span class="status" id="bot-state"><span class="dot"></span>connecting…</span>
-    <span class="spacer"></span>
-    <span class="meta" id="clock"></span>
-    <span class="session-info" id="session-info" hidden>
-      <span class="meta" id="session-user"></span>
-      <form method="post" action="/logout" class="inline-form">
-        <button type="submit" class="linkish">Sign out</button>
-      </form>
-    </span>
+<header class="app-header">
+  <div class="page-shell">
+    <div class="app-header-meta">
+      <span class="app-status" id="bot-state"><span class="app-status-dot"></span>Connecting…</span>
+      <span class="app-header-end">
+        <span id="clock"></span>
+        <span id="session-info" hidden>
+          <span id="session-user"></span>
+          <form method="post" action="/logout" class="app-session-form">
+            <button type="submit" class="app-signout">Sign out</button>
+          </form>
+        </span>
+      </span>
+    </div>
+    <h1 class="app-title" id="app-name">Game Night</h1>
+    <div class="app-title-ornament" aria-hidden="true"></div>
   </div>
 </header>
 
-<nav>
-  <div class="shell tabs" role="tablist" aria-label="Sections">
-    <button role="tab" id="tab-btn-upcoming" aria-controls="tab-upcoming" data-tab="upcoming" aria-selected="true">
-      Upcoming <span class="count" id="count-upcoming">0</span>
-    </button>
-    <button role="tab" id="tab-btn-history" aria-controls="tab-history" data-tab="history" aria-selected="false">
-      History <span class="count" id="count-history">0</span>
-    </button>
-    <button role="tab" id="tab-btn-players" aria-controls="tab-players" data-tab="players" aria-selected="false">
-      Players <span class="count" id="count-players">0</span>
-    </button>
-    <button role="tab" id="tab-btn-games" aria-controls="tab-games" data-tab="games" aria-selected="false">
-      Games <span class="count" id="count-games">0</span>
-    </button>
-    <button role="tab" id="tab-btn-settings" aria-controls="tab-settings" data-tab="settings" aria-selected="false">
-      Settings
-    </button>
+<nav class="app-tabs-bar">
+  <div class="page-shell">
+  <div class="mimic-tabs app-tabs" role="tablist" aria-label="Sections">
+      <button class="mimic-tab app-tab" role="tab" id="tab-btn-upcoming" aria-controls="tab-upcoming" data-tab="upcoming" aria-selected="true">
+        Upcoming <span class="app-tab-count" id="count-upcoming">0</span>
+      </button>
+      <button class="mimic-tab app-tab" role="tab" id="tab-btn-history" aria-controls="tab-history" data-tab="history" aria-selected="false">
+        History <span class="app-tab-count" id="count-history">0</span>
+      </button>
+      <button class="mimic-tab app-tab" role="tab" id="tab-btn-players" aria-controls="tab-players" data-tab="players" aria-selected="false">
+        Players <span class="app-tab-count" id="count-players">0</span>
+      </button>
+      <button class="mimic-tab app-tab" role="tab" id="tab-btn-games" aria-controls="tab-games" data-tab="games" aria-selected="false">
+        Games <span class="app-tab-count" id="count-games">0</span>
+      </button>
+      <button class="mimic-tab app-tab" role="tab" id="tab-btn-settings" aria-controls="tab-settings" data-tab="settings" aria-selected="false">
+        Settings
+      </button>
+  </div>
   </div>
 </nav>
 
-<main class="shell">
-  <div id="notices"></div>
+<main class="page-shell page-main">
+  <div class="notices" id="notices"></div>
 
   <!-- ------------------------------------------------------------ UPCOMING -->
-  <section id="tab-upcoming" role="tabpanel" aria-labelledby="tab-btn-upcoming" tabindex="-1">
-    <div class="card">
-      <header>
-        <h2>Upcoming nights</h2>
-        <span class="sub" id="upcoming-sub"></span>
-      </header>
-      <div class="rows upcoming" id="upcoming-rows"></div>
+  <section id="tab-upcoming" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-upcoming" tabindex="-1">
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Upcoming</h2></div>
+      <p class="section-note" id="upcoming-sub"></p>
+      <div class="upcoming-list" id="upcoming-rows"></div>
     </div>
 
-    <div class="card" id="schedule-card">
-      <header>
-        <h2>Schedule more nights</h2>
-        <span class="sub">Nothing is saved until you commit.</span>
-      </header>
-      <div class="body">
-        <fieldset id="rotation-fieldset">
-          <legend>Randomize a rotation</legend>
+    <div class="page-section" id="schedule-card">
+      <div class="section-head"><h2 class="plate plate-banner">Schedule nights</h2></div>
+      <div class="schedule-steps">
+        <div class="schedule-step">
+          <div class="step-head"><span class="step-number">1</span><h3 class="step-title">Random rotation</h3></div>
+          <p class="form-hint" id="rot-hint">Each active player hosts once, in random order. You check the dates before anything is saved.</p>
           <div class="form-row">
-            <div class="field narrow">
-              <label for="rot-start">First night</label>
-              <input type="date" id="rot-start">
+            <div class="mimic-field form-field-date">
+              <label class="mimic-field-label" for="rot-start">First night</label>
+              <input class="mimic-input" type="date" id="rot-start">
             </div>
-            <div class="field tiny">
-              <label for="rot-interval">Repeat every</label>
-              <input type="number" id="rot-interval" min="1" max="365" inputmode="numeric">
-            </div>
-            <span class="suffix">days</span>
-            <div class="actions">
-              <button class="btn primary" id="rot-roll">Randomize</button>
+            <div class="mimic-field form-field-interval">
+              <label class="mimic-field-label" for="rot-interval">Every</label>
+              <span class="input-with-unit">
+                <input class="mimic-input" type="number" id="rot-interval" min="1" max="365" inputmode="numeric">
+                <span class="input-unit">days</span>
+              </span>
             </div>
           </div>
-          <p class="hint" id="rot-hint">Every player in the rotation gets one night, in random order.</p>
-          <div id="rot-preview"></div>
-        </fieldset>
+          <div class="form-actions">
+            <button class="mimic-button mimic-button-primary" id="rot-roll">Preview rotation</button>
+          </div>
+        </div>
 
-        <fieldset style="margin-top:1rem">
-          <legend>Or add a single night</legend>
+        <div class="schedule-step">
+          <div class="step-head"><span class="step-number">2</span><h3 class="step-title">One night</h3></div>
+          <p class="form-hint">Adds a single night and leaves the others where they are.</p>
           <div class="form-row">
-            <div class="field narrow">
-              <label for="add-date">Date</label>
-              <input type="date" id="add-date">
+            <div class="mimic-field form-field-date">
+              <label class="mimic-field-label" for="add-date">Date</label>
+              <input class="mimic-input" type="date" id="add-date">
             </div>
-            <div class="field narrow" style="flex:0 0 13rem">
-              <label for="add-host">Host</label>
-              <select id="add-host"></select>
-            </div>
-            <div class="actions">
-              <button class="btn" id="add-night">Add night</button>
+            <div class="mimic-field form-field-host">
+              <label class="mimic-field-label" for="add-host">Host</label>
+              <select class="mimic-input" id="add-host"></select>
             </div>
           </div>
-        </fieldset>
+          <div class="form-actions">
+            <button class="mimic-button" id="add-night">Add night</button>
+          </div>
+        </div>
       </div>
+      <div class="proposal" id="rot-preview"></div>
     </div>
   </section>
 
   <!-- ------------------------------------------------------------- HISTORY -->
-  <section id="tab-history" role="tabpanel" aria-labelledby="tab-btn-history" tabindex="-1" hidden>
-    <div class="card">
-      <header>
-        <h2>Past nights</h2>
-        <span class="sub" id="history-sub"></span>
-      </header>
-      <div class="rows history" id="history-rows"></div>
+  <section id="tab-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-history" tabindex="-1" hidden>
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Past nights</h2></div>
+      <p class="section-note" id="history-sub"></p>
+      <div class="history-list" id="history-rows"></div>
     </div>
   </section>
 
   <!-- --------------------------------------------------------------- GAMES -->
-  <section id="tab-games" role="tabpanel" aria-labelledby="tab-btn-games" tabindex="-1" hidden>
-    <div class="card">
-      <header>
-        <h2>Games</h2>
-        <span class="sub" id="games-sub"></span>
-        <span class="spacer"></span>
-        <button class="btn sm" id="games-settings" data-goto="settings" data-goto-card="collection-card"
-                title="How the collection is built, and each source's last download">Settings</button>
-        <button class="btn sm" id="games-refresh"
-                title="Rebuild the collection from the sources already downloaded">Refresh</button>
-        <button class="btn sm primary" id="games-sync-bgg">Sync BGG</button>
-      </header>
-      <div class="games-tools">
-        <input id="games-search" type="search" placeholder="Search games…"
-               aria-label="Search games by name" autocomplete="off">
-        <label><input type="checkbox" id="games-expansions"> Show expansions</label>
+  <section id="tab-games" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-games" tabindex="-1" hidden>
+    <div class="page-section">
+      <div class="section-head">
+        <h2 class="plate plate-banner">Games</h2>
+        <div class="section-head-actions">
+          <button class="mimic-button mimic-size-small" id="games-settings" data-goto="settings" data-goto-card="collection-card"
+                  title="How the collection is built, and each source's last download">Settings</button>
+          <button class="mimic-button mimic-size-small" id="games-refresh"
+                  title="Rebuild the collection from the sources already downloaded">Refresh</button>
+          <button class="mimic-button mimic-size-small mimic-button-primary" id="games-sync-bgg">Sync BGG</button>
+        </div>
       </div>
-      <div class="games-tools status-filter" id="games-statuses" role="group"
-           aria-label="Filter by collection status"></div>
-      <div class="rows games" id="game-rows"></div>
+      <p class="section-note" id="games-sub"></p>
+      <div class="section-body">
+        <div class="games-tools">
+          <div class="mimic-search">
+            <input class="mimic-input" id="games-search" type="search" placeholder="Search games"
+                   aria-label="Search games by name" autocomplete="off">
+            <button type="button" class="mimic-search-clear" id="games-search-clear" aria-label="Clear the search">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+            </button>
+          </div>
+          <label class="mimic-check"><input type="checkbox" id="games-expansions"> Show expansions</label>
+        </div>
+        <div class="status-filter" id="games-statuses" role="group" aria-label="Filter by collection status"></div>
+        <div class="games-list" id="game-rows"></div>
+      </div>
     </div>
 
   </section>
 
   <!-- ------------------------------------------------------------- PLAYERS -->
-  <section id="tab-players" role="tabpanel" aria-labelledby="tab-btn-players" tabindex="-1" hidden>
-    <div class="card">
-      <header>
-        <h2>Players</h2>
-        <span class="sub" id="players-sub"></span>
-      </header>
-      <div class="rows players" id="player-rows"></div>
-    </div>
+  <section id="tab-players" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-players" tabindex="-1" hidden>
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Players</h2></div>
+      <p class="section-note" id="players-sub"></p>
+      <div class="players-list" id="player-rows"></div>
 
-    <div class="card">
-      <header><h2>Add a player</h2></header>
-      <div class="body">
+      <div class="section-body">
+        <div class="step-head"><h3 class="step-title">Add a player</h3></div>
         <div class="form-row">
-          <div class="field">
-            <label for="new-player-name">Name</label>
-            <input id="new-player-name" placeholder="Alice" autocomplete="off">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="new-player-name">Name</label>
+            <input class="mimic-input" id="new-player-name" placeholder="Alice" autocomplete="off">
           </div>
-          <div class="field">
-            <label for="new-player-discord">Discord ID <span class="muted">(optional)</span></label>
-            <input id="new-player-discord" inputmode="numeric" placeholder="283253589525397524" autocomplete="off">
-          </div>
-          <div class="actions">
-            <button class="btn primary" id="add-player">Add player</button>
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="new-player-discord">Discord ID (optional)</label>
+            <input class="mimic-input" id="new-player-discord" inputmode="numeric" placeholder="123456789012345678" autocomplete="off">
           </div>
         </div>
-        <p class="hint">
-          Linking a Discord ID lets the bot DM this person and count their RSVPs.
-          In Discord, turn on Developer Mode, then right-click someone and choose Copy User ID.
-          You can add it later.
-        </p>
+        <p class="form-hint">A linked Discord ID lets the bot DM this player and count their replies. In Discord, turn on Developer Mode, then right-click them and choose Copy User ID.</p>
+        <div class="form-actions">
+          <button class="mimic-button mimic-button-primary" id="add-player">Add player</button>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- ------------------------------------------------------------ SETTINGS -->
-  <section id="tab-settings" role="tabpanel" aria-labelledby="tab-btn-settings" tabindex="-1" hidden>
-    <div class="card">
-      <header><h2>This group</h2></header>
-      <div class="body">
+  <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-settings" tabindex="-1" hidden>
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">This group</h2></div>
+      <div class="section-body">
         <div class="form-row">
-          <div class="field">
-            <label for="set-name">Display name</label>
-            <input id="set-name" maxlength="60" placeholder="Game Night" autocomplete="off">
-            <span class="hint">Shown here, in the browser tab, and on the public page.</span>
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-name">Display name</label>
+            <input class="mimic-input" id="set-name" maxlength="60" placeholder="Game Night" autocomplete="off">
+            <span class="mimic-field-hint">Shown here, in the browser tab and on the public page.</span>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card">
-      <header><h2>Reminders</h2></header>
-      <div class="body">
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Reminders</h2></div>
+      <div class="section-body">
         <div class="form-row">
-          <div class="field narrow">
-            <label for="set-reminder">Daily reminder time</label>
-            <input type="time" id="set-reminder">
+          <div class="mimic-field form-field-date">
+            <label class="mimic-field-label" for="set-reminder">Daily reminder</label>
+            <input class="mimic-input" type="time" id="set-reminder">
           </div>
-          <div class="field">
-            <label for="set-tz">Timezone</label>
-            <input id="set-tz" list="tz-list" autocomplete="off">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-tz">Timezone</label>
+            <input class="mimic-input" id="set-tz" list="tz-list" autocomplete="off">
             <datalist id="tz-list"></datalist>
           </div>
         </div>
-        <p class="hint" id="settings-hint"></p>
+        <p class="form-hint" id="settings-hint"></p>
       </div>
     </div>
 
-    <div class="card">
-      <header><h2>Discord channels</h2></header>
-      <div class="body">
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Discord</h2></div>
+      <div class="section-body">
         <div class="form-row">
-          <div class="field">
-            <label for="set-announce">Announcements channel ID</label>
-            <input id="set-announce" inputmode="numeric" autocomplete="off">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-announce">Announcements channel ID</label>
+            <input class="mimic-input" id="set-announce" inputmode="numeric" autocomplete="off">
           </div>
-          <div class="field">
-            <label for="set-notify">Notifications channel ID</label>
-            <input id="set-notify" inputmode="numeric" autocomplete="off">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-notify">Notifications channel ID</label>
+            <input class="mimic-input" id="set-notify" inputmode="numeric" autocomplete="off">
           </div>
         </div>
-        <p class="hint">Right-click a channel in Discord and choose Copy Channel ID. Leave blank to turn that posting off.</p>
+        <p class="form-hint">Right-click a channel in Discord and choose Copy Channel ID. Leave one blank to stop that kind of post.</p>
       </div>
     </div>
 
-    <div class="card" id="remote-access-card">
-      <header>
-        <h2>Remote access</h2>
-        <span class="sub" id="remote-access-sub"></span>
-      </header>
-      <div class="body">
+    <div class="page-section" id="remote-access-card">
+      <div class="section-head"><h2 class="plate plate-banner">Remote access</h2></div>
+      <p class="section-note" id="remote-access-sub"></p>
+      <div class="section-body">
         <div class="form-row">
-          <div class="field">
-            <label for="set-panel-url">Panel address</label>
-            <input id="set-panel-url" type="url" placeholder="https://games.example.com" autocomplete="off" spellcheck="false">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-panel-url">Panel address</label>
+            <input class="mimic-input" id="set-panel-url" type="url" placeholder="https://games.example.com" autocomplete="off" spellcheck="false">
           </div>
         </div>
-        <div class="form-row" style="margin-top:.75rem">
-          <div class="field">
-            <label for="set-panel-access">Who can sign in</label>
-            <select id="set-panel-access">
+        <div class="form-row">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-panel-access">Who can sign in</label>
+            <select class="mimic-input" id="set-panel-access">
               <option value="everyone">Everyone in the server</option>
-              <option value="role">Members with a role…</option>
-              <option value="off">Off</option>
+              <option value="role">Members with a role</option>
+              <option value="off">Nobody</option>
             </select>
           </div>
-          <div class="field" id="set-panel-role-wrap" hidden>
-            <label for="set-panel-role">Role</label>
-            <select id="set-panel-role"></select>
+          <div class="mimic-field" id="set-panel-role-wrap" hidden>
+            <label class="mimic-field-label" for="set-panel-role">Role</label>
+            <select class="mimic-input" id="set-panel-role"></select>
           </div>
         </div>
-        <p class="hint" id="remote-access-hint">
-          Links come from <code>/panel</code> in Discord, or the Open panel button on RSVP posts.
-        </p>
-        <p class="hint" id="remote-access-note" hidden></p>
+        <p class="form-hint" id="remote-access-hint">Sign-in links come from <code>/panel</code> in Discord, or the Open panel button on RSVP posts.</p>
+        <p class="form-hint row-note-maybe" id="remote-access-note" hidden></p>
       </div>
     </div>
 
-    <div class="card" id="collection-card">
-      <header>
-        <h2>Collection</h2>
-        <span class="sub" id="collection-sub"></span>
-      </header>
-      <div class="body">
-        <p class="hint">
-          The Games tab shows one collection, built from two sources. Steps 1–3 each download one
-          source and rebuild the collection when they finish; step 4 explains how the two are combined.
-          Each source keeps its own last download, so syncing one never erases the other.
-        </p>
+    <div class="page-section" id="collection-card">
+      <div class="section-head"><h2 class="plate plate-banner">Collection</h2></div>
+      <p class="section-note" id="collection-sub"></p>
+      <div class="section-body">
+        <p class="form-hint">The Games tab combines two sources. Each keeps its own last download, so syncing one never erases the other.</p>
 
         <div class="step">
-          <h3><span class="step-n">1</span> BoardGameGeek</h3>
-          <p class="hint">
-            The only source of <strong>box art</strong>, and of <strong>statuses</strong> for each linked
-            player — owned, previously owned, wishlist, want to play, for trade — straight from their BGG
-            accounts. No browser session involved.
-          </p>
-          <dl class="verify" id="source-bgg"></dl>
-          <div class="form-row">
-            <div class="actions">
-              <button class="btn primary" id="collection-sync-bgg">Sync from BGG</button>
-              <button class="btn quiet" id="source-bgg-reread">Re-read last download</button>
-            </div>
+          <div class="step-head"><span class="step-number">1</span><h3 class="step-title">BoardGameGeek</h3></div>
+          <p class="form-hint">Box art, and each linked player's owned, wishlist and trade lists.</p>
+          <dl class="source-verify" id="source-bgg"></dl>
+          <div class="form-actions">
+            <button class="mimic-button mimic-button-primary" id="collection-sync-bgg">Sync from BGG</button>
+            <button class="mimic-button mimic-button-quiet" id="source-bgg-reread">Re-read last download</button>
           </div>
-          <p class="hint">
-            Needs <code>BGG_APP_TOKEN</code> in <code>data/.env</code> (register at
-            <a href="https://boardgamegeek.com/applications" target="_blank" rel="noreferrer noopener">boardgamegeek.com/applications</a>)
-            and players linked to BGG accounts on the Players tab. The token never comes back to this page.
-            <strong>Re-read last download</strong> re-parses the files that sync saved, without fetching again.
-          </p>
+          <p class="form-hint">Needs <code>BGG_APP_TOKEN</code> in <code>data/.env</code>, from
+            <a href="https://boardgamegeek.com/applications" target="_blank" rel="noreferrer noopener">boardgamegeek.com/applications</a>,
+            and players linked to BGG accounts on the Players tab.</p>
         </div>
 
         <div class="step">
-          <h3><span class="step-n">2</span> Geekgroup</h3>
-          <p class="hint">
-            Fills in what BGG's collection API leaves out: <strong>weight</strong>, the community's
-            <strong>best and recommended player counts</strong>, <strong>estimated value</strong>, and
-            your <strong>group rating</strong>. It also has statuses for everyone in the Geekgroup, which
-            count only for players you have linked.
-          </p>
-          <dl class="verify" id="source-geekgroup"></dl>
-          <div class="field">
-            <label for="set-bgg-request">Captured request</label>
-            <textarea id="set-bgg-request" rows="4" spellcheck="false" autocomplete="off"
+          <div class="step-head"><span class="step-number">2</span><h3 class="step-title">Geekgroup</h3></div>
+          <p class="form-hint">Weight, best player counts, value and your group rating.</p>
+          <dl class="source-verify" id="source-geekgroup"></dl>
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-bgg-request">Captured request</label>
+            <textarea class="mimic-input code-input" id="set-bgg-request" rows="4" spellcheck="false" autocomplete="off"
                       data-1p-ignore data-lpignore="true"
-                      placeholder="curl 'https://api.geekgroup.app/api/groups/collection.json' -X POST -H 'Authorization: …' --data-raw '{…}'"></textarea>
+                      placeholder="curl 'https://api.geekgroup.app/api/groups/collection.json' -X POST …"></textarea>
           </div>
-          <div class="form-row">
-            <div class="actions">
-              <button class="btn" id="bgg-save">Save request</button>
-              <button class="btn quiet" id="bgg-test">Test</button>
-              <button class="btn primary" id="games-sync">Sync from Geekgroup</button>
-              <button class="btn quiet" id="source-geekgroup-reread">Re-read last download</button>
-            </div>
+          <ol class="form-hint setup-steps">
+            <li>On <a href="https://geekgroup.app" target="_blank" rel="noreferrer noopener">geekgroup.app</a>, open your group's collection with the network tab recording.</li>
+            <li>Right-click the <code>collection.json</code> request and choose Copy as cURL.</li>
+            <li>Paste it here and press Test.</li>
+          </ol>
+          <div class="form-actions">
+            <button class="mimic-button" id="bgg-save">Save request</button>
+            <button class="mimic-button mimic-button-quiet" id="bgg-test">Test</button>
+            <button class="mimic-button mimic-button-primary" id="games-sync">Sync from Geekgroup</button>
+            <button class="mimic-button mimic-button-quiet" id="source-geekgroup-reread">Re-read last download</button>
           </div>
-          <p class="hint">
-            On <a href="https://geekgroup.app" target="_blank" rel="noreferrer noopener">geekgroup.app</a>, open your
-            group's collection with the browser's network tab recording. Right-click the
-            <code>collection.json</code> request → <strong>Copy → Copy as cURL</strong>, paste the whole thing
-            here, and press <strong>Test</strong>.
-          </p>
-          <p class="hint">
-            It has to be the whole request, not just the URL: this is an undocumented <code>POST</code> whose
-            JSON body carries the group and filters, and whose sign-in rides on session cookies. Ask for it
-            without those and the API answers <em>200</em> with a large public group instead of an error — so
-            the sync checks the page count and stops rather than quietly pulling ten thousand strangers' games.
-          </p>
-          <p class="hint" id="bgg-request-summary"></p>
-          <p class="hint" id="bgg-hint"></p>
+          <p class="form-hint" id="bgg-request-summary"></p>
+          <p class="form-hint" id="bgg-hint"></p>
         </div>
 
         <div class="step">
-          <h3><span class="step-n">3</span> Geekgroup from a saved file <span class="pill">No session needed</span></h3>
-          <p class="hint">
-            The same Geekgroup data as step 2, from a file instead of a signed-in session — for when the
-            captured request has expired, or you would rather not paste cookies at all. Loading a file
-            <strong>replaces the Geekgroup source's last download</strong>, exactly as a sync would, and is
-            dated when you load it.
-          </p>
-          <p class="hint">
-            Either save the <code>collection.json</code> response from the network tab (one page, or an array
-            of pages), or use Geekgroup's CSV export. The CSV covers the whole collection in one file but names
-            nobody — it gives owner counts, not owners — so it can add weight and player counts but cannot say
-            which of your players own what. <strong>Upload</strong> it here, or copy it into
-            <code>data/bgg-import/</code> on the host.
-          </p>
+          <div class="step-head"><span class="step-number">3</span><h3 class="step-title">Geekgroup from a file</h3></div>
+          <p class="form-hint">The same data from a saved <code>collection.json</code> or Geekgroup's CSV export, when the captured request has expired. The CSV can't say who owns what.</p>
           <div class="form-row">
-            <div class="field">
-              <label for="games-import-file">File</label>
-              <select id="games-import-file"></select>
-            </div>
-            <div class="actions">
-              <input type="file" id="games-upload" accept=".json,.csv" hidden
-                     aria-label="Upload a Geekgroup dump">
-              <button type="button" class="btn quiet" id="games-upload-btn">Upload</button>
-              <button class="btn primary" id="games-import">Load into Geekgroup source</button>
+            <div class="mimic-field">
+              <label class="mimic-field-label" for="games-import-file">File</label>
+              <select class="mimic-input" id="games-import-file"></select>
             </div>
           </div>
-          <p class="hint" id="games-import-hint"></p>
+          <div class="form-actions">
+            <input type="file" id="games-upload" accept=".json,.csv" hidden aria-label="Upload a Geekgroup file">
+            <button type="button" class="mimic-button mimic-button-quiet" id="games-upload-btn">Upload</button>
+            <button class="mimic-button mimic-button-primary" id="games-import">Load into Geekgroup source</button>
+          </div>
+          <p class="form-hint" id="games-import-hint"></p>
         </div>
 
         <div class="step">
-          <h3><span class="step-n">4</span> Update collection</h3>
-          <p class="hint">
-            Every download above already does this. For each game, every field comes from whichever source
-            has it — and if both do, from the <strong>newer download</strong>. A ten-day-old BGG picture still
-            shows when a two-day-old Geekgroup download has none.
-          </p>
-          <p class="hint">
-            Statuses and ratings are per person: each player's come from the newest source that includes
-            them, and only from it, so a game sold since an older download does not reappear. Only
-            <strong>players linked on the Players tab</strong> count, and games only unlinked people have are left out.
-          </p>
-          <p class="hint" id="collection-summary"></p>
-          <div class="form-row">
-            <div class="actions">
-              <button class="btn" id="collection-refresh">Refresh</button>
-            </div>
+          <div class="step-head"><span class="step-number">4</span><h3 class="step-title">Update collection</h3></div>
+          <p class="form-hint">Every download above already does this. Each field comes from the newer source, and only players linked on the Players tab count.</p>
+          <p class="form-hint" id="collection-summary"></p>
+          <div class="form-actions">
+            <button class="mimic-button" id="collection-refresh">Refresh</button>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="card">
-      <header><h2>Log plays to BoardGameGeek</h2></header>
-      <div class="body">
-        <div class="field">
-          <label for="set-bgg-username">BGG username</label>
-          <input id="set-bgg-username" autocomplete="username" spellcheck="false">
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">BGG plays</h2></div>
+      <div class="section-body">
+        <div class="form-row">
+          <div class="mimic-field">
+            <label class="mimic-field-label" for="set-bgg-username">BGG username</label>
+            <input class="mimic-input" id="set-bgg-username" autocomplete="username" spellcheck="false">
+          </div>
         </div>
-        <p class="hint">
-          Used after a host check-in to log what you played, with everyone who was in.
-          The password is <code>BGG_PASSWORD</code> in <code>data/.env</code> — it never
-          lives in the database or on this page.
-        </p>
-        <p class="hint" id="bgg-login-hint"></p>
+        <p class="form-hint">After a host checks in, the bot logs what you played on BGG. The password is <code>BGG_PASSWORD</code> in <code>data/.env</code>.</p>
+        <p class="form-hint" id="bgg-login-hint"></p>
       </div>
     </div>
 
-    <div class="card">
-      <header><h2>Storage</h2></header>
-      <div class="body"><p class="hint" id="storage-hint"></p></div>
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Storage</h2></div>
+      <p class="section-note" id="storage-hint"></p>
     </div>
 
-    <div class="form-row">
-      <div class="actions">
-        <button class="btn primary" id="save-settings">Save settings</button>
-      </div>
+    <div class="form-actions">
+      <button class="mimic-button mimic-button-primary" id="save-settings">Save settings</button>
     </div>
   </section>
 </main>
 
 <!-- ------------------------------------------------------------- EDITOR -->
-<dialog id="editor" aria-labelledby="editor-title">
-  <header>
-    <h2 id="editor-title">Edit night</h2>
-    <span class="sub" id="editor-sub"></span>
-  </header>
-  <div class="body" id="editor-body"></div>
-  <div class="foot">
-    <button class="btn danger" id="editor-delete">Delete</button>
-    <span class="spacer"></span>
-    <button class="btn" id="editor-cancel">Cancel</button>
-    <button class="btn primary" id="editor-save">Save changes</button>
+<dialog class="editor-dialog" id="editor" aria-labelledby="editor-title">
+  <div class="editor-head">
+    <h2 class="plate plate-banner" id="editor-title">Edit night</h2>
+    <p class="section-note" id="editor-sub"></p>
+  </div>
+  <div class="editor-body" id="editor-body"></div>
+  <div class="editor-foot">
+    <button class="mimic-button mimic-button-danger" id="editor-delete">Delete</button>
+    <span class="editor-foot-spacer"></span>
+    <button class="mimic-button" id="editor-cancel">Cancel</button>
+    <button class="mimic-button mimic-button-primary" id="editor-save">Save changes</button>
   </div>
 </dialog>
 
-<div id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

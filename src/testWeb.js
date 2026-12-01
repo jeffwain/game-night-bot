@@ -57,7 +57,7 @@ try {
   console.log('\n1. Static and public routes');
   for (const [path, needle] of [
     ['/', 'id="app-name"'],
-    ['/app.css', '--accent'],
+    ['/app.css', '--gn-page'],
     ['/app.js', 'control panel'],
     ['/search.js', 'export function searchGames']
   ]) {
@@ -66,6 +66,22 @@ try {
     assert.ok(res.text.includes(needle), `${path} should contain ${needle}`);
   }
   ok('control panel HTML, CSS and JS all serve');
+
+  // Mimic UI and the panel's font are plain files in the same allowlist: exact
+  // names only, so the folders never turn into a directory listing.
+  for (const name of ['mimic-reset', 'mimic-tokens', 'mimic-components']) {
+    const res = await req('GET', `/mimic/${name}.css`);
+    assert.equal(res.status, 200, `/mimic/${name}.css should serve`);
+    assert.equal(res.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.ok(res.text.includes('@layer mimic'), `${name} is a Mimic UI file`);
+  }
+  const font = await req('GET', '/fonts/merriweather/merriweather-latin-900-normal.woff2');
+  assert.equal(font.status, 200, 'the Black weight serves');
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  for (const path of ['/mimic/../server.js', '/mimic/other.css', '/fonts/merriweather/x.ttf']) {
+    assert.equal((await req('GET', path)).status, 404, `${path} stays closed`);
+  }
+  ok('Mimic UI and Merriweather serve, and nothing else in their folders does');
 
   // app.js imports search.js, so the tag has to say module and the import has
   // to be reachable -- miss either and the panel dies silently on load.
@@ -96,12 +112,12 @@ try {
   const order = ['games-settings', 'games-refresh', 'games-sync-bgg'].map(id => games.indexOf(`id="${id}"`));
   assert.ok(order.every(i => i > 0), 'all three header buttons are on the Games tab');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'in the order Settings, Refresh, Sync BGG');
-  assert.match(games, /class="btn sm primary" id="games-sync-bgg"/, 'Sync BGG is the primary');
+  assert.match(games, /class="mimic-button mimic-size-small mimic-button-primary" id="games-sync-bgg"/, 'Sync BGG is the primary');
 
   // The card's four sections, in the order they are used: two downloads, the
   // file fallback for the second, and the compile they all feed.
   const card = gamesTab.indexOf('id="collection-card"');
-  const cardEnd = gamesTab.indexOf('<div class="card">', card + 1);
+  const cardEnd = gamesTab.indexOf('<div class="page-section"', card + 1);
   const inCard = ['source-bgg', 'collection-sync-bgg', 'source-bgg-reread',
     'source-geekgroup', 'set-bgg-request', 'bgg-test', 'games-sync', 'source-geekgroup-reread',
     'games-import-file', 'games-upload', 'games-import',

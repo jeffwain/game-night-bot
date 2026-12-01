@@ -80,6 +80,7 @@ function relativeDays(iso, todayIso) {
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const capitalize = text => text ? text[0].toUpperCase() + text.slice(1) : text;
 
 function toast(message, isError = false) {
   const el = $('#toast');
@@ -135,7 +136,7 @@ async function refresh() {
     render();
   } catch (err) {
     $('#notices').innerHTML =
-      `<div class="notice">Could not reach the bot: ${esc(err.message)}</div>`;
+      `<div class="mimic-banner mimic-tone-error"><span class="mimic-banner-text">Can't reach the bot: ${esc(err.message)}</span></div>`;
   }
 }
 
@@ -143,7 +144,7 @@ async function refresh() {
 
 function hostOptions(selectedId, { placeholder = null } = {}) {
   const opts = state.players
-    .map(p => `<option value="${p.id}"${p.id === selectedId ? ' selected' : ''}>${esc(p.name)}${p.is_active ? '' : ' — not in rotation'}</option>`)
+    .map(p => `<option value="${p.id}"${p.id === selectedId ? ' selected' : ''}>${esc(p.name)}${p.is_active ? '' : ' (benched)'}</option>`)
     .join('');
   return placeholder ? `<option value="">${esc(placeholder)}</option>${opts}` : opts;
 }
@@ -186,43 +187,64 @@ function bggOptions(player) {
 function bggField(player) {
   const users = linkCandidates();
   if (users.length) {
-    return `<select data-act="bgg" aria-label="BGG account for ${esc(player.name)}">${bggOptions(player)}</select>`;
+    return `<select class="mimic-input" data-act="bgg" aria-label="BGG account for ${esc(player.name)}">${bggOptions(player)}</select>`;
   }
-  return `<input data-act="bgg-name" value="${esc(player.bgg_username || '')}"
+  return `<input class="mimic-input" data-act="bgg-name" value="${esc(player.bgg_username || '')}"
                  placeholder="BGG username" aria-label="BGG username for ${esc(player.name)}"
                  autocomplete="off" spellcheck="false">`;
 }
 
-function rsvpChips(rsvps, { removable = null } = {}) {
-  if (!rsvps.length) return '<span class="muted" style="font-size:.82rem">No replies yet</span>';
-  return rsvps.map(r => {
+// Who replied, as names in their reply's tone. The edit dialog adds a × to
+// clear each one.
+function replyNames(rsvps, { removable = false } = {}) {
+  if (!rsvps.length) return '<span class="row-note">No replies yet</span>';
+  const tone = { going: 'in', tentative: 'maybe', out: 'out' };
+  return `<div class="reply-names">${rsvps.map(r => {
     const drop = removable
-      ? ` <button class="linkish drop" data-drop="${esc(r.id)}" aria-label="Clear ${esc(r.name)}'s reply">×</button>`
+      ? `<button class="reply-drop" data-drop="${esc(r.id)}" aria-label="Clear ${esc(r.name)}'s reply">×</button>`
       : '';
     const unknown = r.source === 'unknown' ? ' title="Not linked to any player"' : '';
-    return `<span class="who ${esc(r.status)}"${unknown}>${esc(r.name)}${drop}</span>`;
-  }).join('');
+    return `<span class="reply-name reply-count-${tone[r.status] || 'in'} reply-name-${tone[r.status] || 'in'}"${unknown}>${esc(r.name)}${drop}</span>`;
+  }).join('')}</div>`;
 }
 
-function rsvpSummary(entry) {
+// Who came to a past night: in and maybe, as plain italic names.
+function attendeeNames(rsvps) {
+  const came = rsvps.filter(r => r.status === 'going' || r.status === 'tentative');
+  return came.length ? came.map(r => r.name).join(', ') : 'No replies';
+}
+
+// Reply counts as ringed tokens: "3 in", "1 maybe", "2 out".
+function replyTokens(entry) {
   const { going, tentative, out } = entry.counts;
-  if (!entry.rsvps.length) return '<span class="muted" style="font-size:.85rem">No replies yet</span>';
+  if (!entry.rsvps.length) return '<span class="row-note">No replies yet</span>';
+  const token = (n, kind, word) => n
+    ? `<span class="reply-count reply-count-${kind}"><span class="reply-token">${n}</span>${word}</span>`
+    : '';
+  return `<div class="reply-counts">${token(going, 'in', 'in')}${token(tentative, 'maybe', 'maybe')}${token(out, 'out', 'out')}</div>`;
+}
+
+// "Already sent" bookkeeping in a few words: "Host asked. Reminder sent."
+function sentNote(entry) {
+  const posts = [entry.reminder_sent && 'reminder', entry.summary_sent && 'summary'].filter(Boolean);
   const bits = [];
-  if (going) bits.push(`<span class="who going">${going} in</span>`);
-  if (tentative) bits.push(`<span class="who tentative">${tentative} maybe</span>`);
-  if (out) bits.push(`<span class="who out">${out} out</span>`);
+  if (entry.notified) bits.push('Host asked.');
+  if (posts.length) bits.push(`${capitalize(posts.join(' and '))} sent.`);
   return bits.join(' ');
 }
 
-// "Already sent" bookkeeping, in words rather than field names.
-function sentTags(entry) {
-  const tags = [];
-  if (entry.reminder_sent) tags.push('Reminder posted');
-  if (entry.notified) tags.push('Host asked');
-  if (entry.summary_sent) tags.push('Summary posted');
-  if (!tags.length) return '';
-  return `<div class="tags">${tags.map(t => `<span class="pill">${esc(t)}</span>`).join('')}</div>`;
+const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
+const MONTH = new Intl.DateTimeFormat(undefined, { month: 'short' });
+
+// The calendar tile at the start of a night's row.
+function dateTile(iso, variant = '') {
+  const date = asDate(iso);
+  return `<div class="date-tile${variant ? ` date-tile-${variant}` : ''}" aria-hidden="true">
+      <span class="date-tile-month">${esc(MONTH.format(date))}</span>
+      <span class="date-tile-day">${date.getDate()}</span>
+    </div>`;
 }
+
 
 // ---------------------------------------------------------------- rendering
 
@@ -235,44 +257,29 @@ function renderUpcoming() {
 
   if (state.upcoming.length === 0) {
     $('#upcoming-sub').textContent = '';
+    list.classList.remove('ruled-list');
     list.innerHTML = emptyUpcoming(noPlayers, noActive);
     return;
   }
 
   const next = state.upcoming[0];
-  $('#upcoming-sub').textContent = `Next up ${relativeDays(next.game_date, state.today)} — ${next.host}`;
+  $('#upcoming-sub').textContent = `${next.host} hosts ${relativeDays(next.game_date, state.today)}.`;
+  list.classList.add('ruled-list');
 
-  const head = `<div class="row row-head" aria-hidden="true">
-      <div>Date</div><div>Host</div><div>Replies</div><div></div>
-    </div>`;
-
-  list.innerHTML = head + state.upcoming.map(e => {
-    const gap = dayGap(e.game_date, state.today);
-    const soon = gap <= 2 ? ' soon' : '';
+  list.innerHTML = state.upcoming.map(e => {
+    const soon = dayGap(e.game_date, state.today) <= 2;
+    const when = `${WEEKDAY.format(asDate(e.game_date))}, ${relativeDays(e.game_date, state.today)}.`;
     return `
-    <div class="row" data-id="${e.id}">
-      <div class="cell cell-date">
-        <span class="cell-label">Date</span>
-        <div class="cell-body">
-          <input type="date" value="${esc(e.game_date)}" data-act="date" aria-label="Date for ${esc(e.host)}'s night">
-          <span class="caption${soon}">${esc(prettyDate(e.game_date))} · ${esc(relativeDays(e.game_date, state.today))}</span>
-        </div>
+    <div class="ruled-row" data-id="${e.id}">
+      ${dateTile(e.game_date, soon ? 'soon' : '')}
+      <div class="ruled-lead">
+        <span class="row-title">${esc(e.host)} hosts</span>
+        <span class="row-note">${esc(`${when} ${sentNote(e)}`.trim())}</span>
       </div>
-      <div class="cell">
-        <span class="cell-label">Host</span>
-        <div class="cell-body">
-          <select data-act="host" aria-label="Host for ${esc(prettyDate(e.game_date))}">${hostOptions(e.player_id)}</select>
-        </div>
-      </div>
-      <div class="cell">
-        <span class="cell-label">Replies</span>
-        <div class="cell-body">
-          <div class="rsvps">${rsvpSummary(e)}</div>
-          ${sentTags(e)}
-        </div>
-      </div>
-      <div class="cell-actions">
-        <button class="btn sm" data-act="edit">Edit</button>
+      <div class="ruled-cell">${replyTokens(e)}</div>
+      <div class="ruled-actions">
+        <button class="mimic-button mimic-size-small" data-act="edit"
+                aria-label="Edit ${esc(prettyDate(e.game_date))}">Edit</button>
       </div>
     </div>`;
   }).join('');
@@ -280,27 +287,30 @@ function renderUpcoming() {
 
 function emptyUpcoming(noPlayers, noActive) {
   if (noPlayers) {
-    return `<div class="empty">
-      <h3>Let's get your group set up</h3>
-      <p>Three steps and the bot takes it from there.</p>
-      <ul class="steps">
-        <li><span class="n">1</span><span><strong>Add your players</strong> on the Players tab.</span></li>
-        <li><span class="n">2</span><span><strong>Randomize a rotation</strong> below to fill the calendar.</span></li>
-        <li><span class="n">3</span><span><strong>Pick your channels</strong> under Settings so the bot can post.</span></li>
-      </ul>
-      <button class="btn primary" data-goto="players">Add players</button>
+    return `<div class="mimic-empty">
+      <p class="mimic-empty-title">Set up your group</p>
+      <ol class="empty-steps">
+        <li><span class="step-number">1</span>Add your players on the Players tab.</li>
+        <li><span class="step-number">2</span>Preview a rotation below to fill the calendar.</li>
+        <li><span class="step-number">3</span>Pick the Discord channels under Settings.</li>
+      </ol>
+      <div class="mimic-empty-actions">
+        <button class="mimic-button mimic-button-primary" data-goto="players">Add players</button>
+      </div>
     </div>`;
   }
   if (noActive) {
-    return `<div class="empty">
-      <h3>Nobody is in the rotation</h3>
-      <p>Every player is currently benched, so there is nobody to schedule. Turn at least one back on.</p>
-      <button class="btn primary" data-goto="players">Go to players</button>
+    return `<div class="mimic-empty">
+      <p class="mimic-empty-title">Nobody is in the rotation</p>
+      <p class="mimic-empty-hint">Every player is benched. Put at least one back in the rotation.</p>
+      <div class="mimic-empty-actions">
+        <button class="mimic-button mimic-button-primary" data-goto="players">Go to players</button>
+      </div>
     </div>`;
   }
-  return `<div class="empty">
-    <h3>No nights scheduled</h3>
-    <p>Randomize a rotation below and every player gets one night, in random order.</p>
+  return `<div class="mimic-empty">
+    <p class="mimic-empty-title">No nights scheduled</p>
+    <p class="mimic-empty-hint">Preview a rotation below to give every player a night.</p>
   </div>`;
 }
 
@@ -310,9 +320,10 @@ function renderHistory() {
 
   if (state.past.length === 0) {
     $('#history-sub').textContent = '';
-    list.innerHTML = `<div class="empty">
-      <h3>Nothing has happened yet</h3>
-      <p>Once a scheduled night passes it lands here, and you can record whether it was played.</p>
+    list.classList.remove('ruled-list');
+    list.innerHTML = `<div class="mimic-empty">
+      <p class="mimic-empty-title">No past nights yet</p>
+      <p class="mimic-empty-hint">Once a night passes it shows up here, ready for an outcome.</p>
     </div>`;
     return;
   }
@@ -320,50 +331,43 @@ function renderHistory() {
   const played = state.past.filter(e => e.status === 'completed').length;
   const called = state.past.filter(e => e.status === 'skipped').length;
   $('#history-sub').textContent =
-    `${plural(played, 'played', 'played')} · ${called} called off` +
-    (state.unresolved ? ` · ${state.unresolved} unanswered` : '');
+    `${played} played, ${called} called off` +
+    (state.unresolved ? `, ${state.unresolved} without an outcome.` : '.');
+  list.classList.add('ruled-list');
 
-  const head = `<div class="row row-head" aria-hidden="true">
-      <div>Date</div><div>Host</div><div>Outcome</div><div>Who came</div><div></div>
-    </div>`;
+  const outcome = (value, label, current) =>
+    `<option value="${value}"${current === value ? ' selected' : ''}>${label}</option>`;
 
-  list.innerHTML = head + state.past.map(e => {
+  list.innerHTML = state.past.map(e => {
     const unresolved = e.status === 'pending';
-    const attended = e.rsvps.filter(r => r.status === 'going' || r.status === 'tentative');
     return `
-    <div class="row" data-id="${e.id}">
-      <div class="cell cell-date">
-        <span class="cell-label">Date</span>
-        <div class="cell-body">
-          <span class="when">${esc(prettyDate(e.game_date, true))}
-            <span class="caption">${esc(relativeDays(e.game_date, state.today))}</span>
-          </span>
-        </div>
+    <div class="ruled-row" data-id="${e.id}">
+      ${dateTile(e.game_date, 'past')}
+      <div class="ruled-lead">
+        <span class="row-title">${esc(e.host)} hosted</span>
+        <span class="row-note">${esc(`${prettyDate(e.game_date, true)}, ${relativeDays(e.game_date, state.today)}.`)}</span>
       </div>
-      <div class="cell">
-        <span class="cell-label">Host</span>
-        <div class="cell-body">${esc(e.host)}</div>
-      </div>
-      <div class="cell">
-        <span class="cell-label">Outcome</span>
-        <div class="cell-body">
-          <select data-act="status" aria-label="Outcome for ${esc(prettyDate(e.game_date, true))}">
-            <option value="pending"${unresolved ? ' selected' : ''}>Not answered</option>
-            <option value="completed"${e.status === 'completed' ? ' selected' : ''}>Played</option>
-            <option value="skipped"${e.status === 'skipped' ? ' selected' : ''}>Called off</option>
+      <div class="ruled-cell">
+        <span class="ruled-label">Outcome</span>
+        <div>
+          <select class="mimic-input" data-act="status" aria-label="Outcome for ${esc(prettyDate(e.game_date, true))}">
+            ${outcome('pending', 'No outcome yet', e.status)}
+            ${outcome('completed', 'Played', e.status)}
+            ${outcome('skipped', 'Called off', e.status)}
           </select>
-          ${unresolved ? '<div class="tags"><span class="pill attention">Needs an answer</span></div>' : ''}
+          ${unresolved ? '<span class="row-note row-note-maybe">Needs an outcome.</span>' : ''}
         </div>
       </div>
-      <div class="cell">
-        <span class="cell-label">Who came</span>
-        <div class="cell-body">
-          <div class="rsvps">${attended.length ? rsvpChips(attended) : '<span class="muted" style="font-size:.82rem">No replies</span>'}</div>
-          ${e.notes ? `<div class="hint" style="margin-top:.3rem">${esc(e.notes)}</div>` : ''}
+      <div class="ruled-cell">
+        <span class="ruled-label">Who came</span>
+        <div>
+          <span class="row-note">${esc(attendeeNames(e.rsvps))}</span>
+          ${e.notes ? `<p>${esc(e.notes)}</p>` : ''}
         </div>
       </div>
-      <div class="cell-actions">
-        <button class="btn sm" data-act="edit">Edit</button>
+      <div class="ruled-actions">
+        <button class="mimic-button mimic-size-small" data-act="edit"
+                aria-label="Edit ${esc(prettyDate(e.game_date, true))}">Edit</button>
       </div>
     </div>`;
   }).join('');
@@ -374,7 +378,7 @@ function renderPlayers() {
   const active = state.players.filter(p => p.is_active).length;
   $('#count-players').textContent = state.players.length;
   $('#players-sub').textContent = state.players.length
-    ? `${active} in the rotation${state.players.length > active ? `, ${state.players.length - active} benched` : ''}`
+    ? `${active} in the rotation${state.players.length > active ? `, ${state.players.length - active} benched` : ''}.`
     : '';
 
   const counts = new Map();
@@ -383,46 +387,45 @@ function renderPlayers() {
   }
 
   if (state.players.length === 0) {
-    list.innerHTML = `<div class="empty">
-      <h3>No players yet</h3>
-      <p>Add everyone who takes a turn hosting. You can link Discord accounts now or later.</p>
+    list.classList.remove('ruled-list');
+    list.innerHTML = `<div class="mimic-empty">
+      <p class="mimic-empty-title">No players yet</p>
+      <p class="mimic-empty-hint">Add everyone who takes a turn hosting. Discord accounts can be linked later.</p>
     </div>`;
   } else {
-    const head = `<div class="row row-head" aria-hidden="true">
-        <div>Name</div><div>Discord ID</div><div>BGG account</div><div>In rotation</div><div>Nights</div><div></div>
+    list.classList.add('ruled-list');
+    const head = `<div class="ruled-row ruled-head" aria-hidden="true">
+        <span>Name</span><span>Discord ID</span><span>BGG account</span><span>In rotation</span><span>Nights</span><span></span>
       </div>`;
     list.innerHTML = head + state.players.map(p => `
-      <div class="row" data-id="${p.id}">
-        <div class="cell">
-          <span class="cell-label">Name</span>
-          <div class="cell-body">
-            <input value="${esc(p.name)}" data-act="name" aria-label="Name" autocomplete="off">
-          </div>
+      <div class="ruled-row" data-id="${p.id}">
+        <div class="ruled-cell">
+          <span class="ruled-label">Name</span>
+          <input class="mimic-input" value="${esc(p.name)}" data-act="name" aria-label="Name" autocomplete="off">
         </div>
-        <div class="cell">
-          <span class="cell-label">Discord ID</span>
-          <div class="cell-body">
-            <input value="${esc(p.discord_id || '')}" data-act="discord" inputmode="numeric"
-                   placeholder="Not linked" aria-label="Discord ID for ${esc(p.name)}" autocomplete="off">
-          </div>
+        <div class="ruled-cell">
+          <span class="ruled-label">Discord ID</span>
+          <input class="mimic-input" value="${esc(p.discord_id || '')}" data-act="discord" inputmode="numeric"
+                 placeholder="Not linked" aria-label="Discord ID for ${esc(p.name)}" autocomplete="off">
         </div>
-        <div class="cell">
-          <span class="cell-label">BGG account</span>
-          <div class="cell-body">${bggField(p)}</div>
+        <div class="ruled-cell">
+          <span class="ruled-label">BGG account</span>
+          ${bggField(p)}
         </div>
-        <div class="cell">
-          <span class="cell-label">In rotation</span>
-          <div class="cell-body">
+        <div class="ruled-cell">
+          <span class="ruled-label">In rotation</span>
+          <label class="mimic-check">
             <input type="checkbox" data-act="active"${p.is_active ? ' checked' : ''}
-                   aria-label="${esc(p.name)} is in the rotation">
-          </div>
+                   aria-label="${esc(p.name)} is in the rotation"> ${p.is_active ? 'Yes' : 'Benched'}
+          </label>
         </div>
-        <div class="cell muted">
-          <span class="cell-label">Nights</span>
-          <div class="cell-body">${counts.get(p.id) || 0}</div>
+        <div class="ruled-cell">
+          <span class="ruled-label">Nights</span>
+          <span class="row-number">${counts.get(p.id) || 0}</span>
         </div>
-        <div class="cell-actions">
-          <button class="btn sm danger" data-act="remove">Remove</button>
+        <div class="ruled-actions">
+          <button class="mimic-button mimic-size-small mimic-button-danger" data-act="remove"
+                  aria-label="Remove ${esc(p.name)}">Remove</button>
         </div>
       </div>`).join('');
   }
@@ -436,8 +439,8 @@ function renderPlayers() {
   $('#add-night').disabled = state.players.length === 0;
   $('#rot-roll').disabled = noActive;
   $('#rot-hint').textContent = noActive
-    ? 'Add at least one player to the rotation first.'
-    : `Every player in the rotation gets one night, in random order. ${active} would be scheduled.`;
+    ? 'Add a player to the rotation first.'
+    : `Each of the ${active} active players hosts once, in random order. You check the dates before anything is saved.`;
 }
 
 // ---------------------------------------------------------------- games
@@ -466,15 +469,15 @@ function renderStatusChips() {
     const on = pickedStatuses.has(status);
     // A status nobody in the group has is shown, disabled, rather than hidden:
     // a row that changes shape between syncs is harder to read than a grey chip.
-    return `<button type="button" class="chip" data-status="${status}"
+    return `<button type="button" class="mimic-toggle-chip" data-status="${status}"
       aria-pressed="${on}" ${count ? '' : 'disabled'}
       title="${count ? `${count} matching` : 'Nobody has this status'}"
-      >${esc(STATUS_LABELS[status])}<span class="chip-n">${count}</span></button>`;
-  }).join('') + `<button type="button" class="chip clear" id="games-status-all"
+      >${esc(STATUS_LABELS[status])}<span class="mimic-toggle-chip-count">${count}</span></button>`;
+  }).join('') + `<button type="button" class="mimic-toggle-chip toggle-chip-clear" id="games-status-all"
       ${pickedStatuses.size ? '' : 'disabled'}>Clear</button>`;
 }
 
-const rating = value => (value === null || value === undefined ? '—' : Number(value).toFixed(1));
+const rating = value => (value === null || value === undefined ? '–' : Number(value).toFixed(1));
 
 function ownerChips(game) {
   const owners = game.status?.own || [];
@@ -483,8 +486,8 @@ function ownerChips(game) {
     // would be a plain lie, so report the count and leave it at that.
     const count = game.owner_count || 0;
     return count
-      ? `<span class="muted" title="This import counts owners without naming them">${plural(count, 'owner', 'owners')}</span>`
-      : '<span class="muted">Nobody</span>';
+      ? `<span class="row-note" title="This import counts owners without naming them">${plural(count, 'owner', 'owners')}</span>`
+      : '<span class="row-note">Nobody</span>';
   }
   return owners.map(id => {
     const user = library.users.find(u => u.id === id);
@@ -493,7 +496,7 @@ function ownerChips(game) {
     const player = user && state.players.find(p => Number(p.bgg_user_id) === id);
     const label = player?.name || user?.full_name || user?.username || `BGG ${id}`;
     const avatar = user?.avatar
-      ? `<img class="avatar" src="${esc(user.avatar)}" alt="" loading="lazy">`
+      ? `<img class="owner-avatar" src="${esc(user.avatar)}" alt="" loading="lazy">`
       : '';
     return `<span class="owner" title="${esc(user?.username || label)}">${avatar}${esc(label)}</span>`;
   }).join('');
@@ -503,17 +506,17 @@ function ownerChips(game) {
 // height, so a library that is half unillustrated does not look ragged.
 function gameThumb(game) {
   const src = game.thumbnail || game.image;
-  if (!src) return '<span class="thumb thumb-empty" aria-hidden="true"></span>';
-  return `<img class="thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">`;
+  if (!src) return '<span class="game-thumb" aria-hidden="true"></span>';
+  return `<img class="game-thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async">`;
 }
 
-// Only worth showing what the row does not already say. Owned is the usual
-// case and has its own column; the rest are why the chips exist.
-function statusPills(game) {
+// Only worth showing what the row does not already say: owned has its own
+// column. The rest read as one italic line, "Wishlist · For trade".
+function statusLine(game) {
   return STATUSES
     .filter(status => status !== 'own' && hasStatus(game, status))
-    .map(status => `<span class="pill status-${status}">${esc(STATUS_LABELS[status])}</span>`)
-    .join('');
+    .map(status => STATUS_LABELS[status])
+    .join(' · ');
 }
 
 function renderGames() {
@@ -568,72 +571,76 @@ function renderGames() {
     : describeLibrary(meta, games.length, shown.length);
 
   if (!games.length) {
-    list.innerHTML = `<div class="empty">
-      <h3>No games yet</h3>
-      <p>Link players to their BGG accounts, then Sync BGG. Geekgroup can add weight, player counts and group ratings.</p>
-      <button class="btn primary" data-goto="settings" data-goto-card="collection-card">Set up the collection</button>
+    list.classList.remove('ruled-list');
+    list.innerHTML = `<div class="mimic-empty">
+      <p class="mimic-empty-title">No games yet</p>
+      <p class="mimic-empty-hint">Link players to their BGG accounts, then sync. Geekgroup adds weight, player counts and group ratings.</p>
+      <div class="mimic-empty-actions">
+        <button class="mimic-button mimic-button-primary" data-goto="settings" data-goto-card="collection-card">Set up the collection</button>
+      </div>
     </div>`;
     return;
   }
 
   if (!shown.length) {
-    const heading = gameFilter
-      ? `Nothing matches “${esc(gameFilter)}”`
-      : 'Nothing to show';
+    list.classList.remove('ruled-list');
+    const heading = gameFilter ? `Nothing matches “${esc(gameFilter)}”` : 'Nothing to show';
     const hint = showExpansions
-      ? 'Expansion names are searched too, and a hit on one shows its base game.'
-      : 'Expansions are hidden, but a match on an expansion still shows its base game.';
-    list.innerHTML = `<div class="empty">
-      <h3>${heading}</h3>
-      <p>${hint}${pickedStatuses.size
-        ? ` Showing only: ${[...pickedStatuses].map(k => STATUS_LABELS[k]).join(', ')}.`
-        : ''}</p>
+      ? 'Expansion names are searched too; a match shows its base game.'
+      : 'Expansions are hidden, but a match on one still shows its base game.';
+    const only = pickedStatuses.size
+      ? ` Showing only ${[...pickedStatuses].map(k => STATUS_LABELS[k]).join(', ')}.`
+      : '';
+    list.innerHTML = `<div class="mimic-empty">
+      <p class="mimic-empty-title">${heading}</p>
+      <p class="mimic-empty-hint">${hint}${only}</p>
     </div>`;
     return;
   }
 
-  const head = `<div class="row row-head" aria-hidden="true">
-      <div>Name</div><div>Avg</div><div>Group avg</div><div>BGG</div><div>Owned by</div><div>Last played</div>
+  list.classList.add('ruled-list');
+  const head = `<div class="ruled-row ruled-head" aria-hidden="true">
+      <span>Name</span><span>Ours</span><span>Group</span><span>BGG</span><span>Owned by</span><span>Last played</span>
     </div>`;
 
-  list.innerHTML = head + shown.map(g => `
-    <div class="row" data-id="${g.id}">
-      <div class="cell">
-        <span class="cell-label">Name</span>
-        <div class="cell-body name-body">
-          ${gameThumb(g)}
-          <div class="name-text">
-          <a href="https://boardgamegeek.com/boardgame/${g.id}" target="_blank" rel="noreferrer noopener">${esc(g.name)}</a>
-          ${g.published ? `<span class="muted"> ${g.published}</span>` : ''}
-          ${g.is_expansion ? '<span class="pill">Expansion</span>' : ''}
-          ${g.expansions.length ? `<span class="pill" title="${esc(g.expansions.map(e => e.name).join(', '))}">+${g.expansions.length}</span>` : ''}
-          ${statusPills(g)}
-          </div>
+  list.innerHTML = head + shown.map(g => {
+    const extras = [
+      g.published,
+      g.is_expansion ? 'Expansion' : '',
+      g.expansions.length ? plural(g.expansions.length, 'expansion', 'expansions') : '',
+      statusLine(g)
+    ].filter(Boolean).join(' · ');
+    return `
+    <div class="ruled-row" data-id="${g.id}">
+      <div class="game-name">
+        ${gameThumb(g)}
+        <div>
+          <a class="game-title" href="https://boardgamegeek.com/boardgame/${g.id}" target="_blank" rel="noreferrer noopener">${esc(g.name)}</a>
+          ${extras ? `<div class="row-note"${g.expansions.length ? ` title="${esc(g.expansions.map(e => e.name).join(', '))}"` : ''}>${esc(extras)}</div>` : ''}
         </div>
       </div>
-      <div class="cell">
-        <span class="cell-label">Avg</span>
-        <div class="cell-body">${rating(g.rating.average)}</div>
+      <div class="ruled-cell game-rating">
+        <span class="ruled-label">Ours</span>
+        <span class="row-number">${rating(g.rating.average)}</span>
       </div>
-      <div class="cell">
-        <span class="cell-label">Group avg</span>
-        <div class="cell-body">${rating(g.rating.group_average)}</div>
+      <div class="ruled-cell game-rating">
+        <span class="ruled-label">Group</span>
+        <span>${rating(g.rating.group_average)}</span>
       </div>
-      <div class="cell muted">
-        <span class="cell-label">BGG</span>
-        <div class="cell-body" title="${g.rating.rating_count} ratings on BGG">${rating(g.rating.bgg_average)}</div>
+      <div class="ruled-cell game-rating" title="${g.rating.rating_count} ratings on BGG">
+        <span class="ruled-label">BGG</span>
+        <span class="row-note">${rating(g.rating.bgg_average)}</span>
       </div>
-      <div class="cell">
-        <span class="cell-label">Owned by</span>
-        <div class="cell-body owners">${ownerChips(g)}</div>
+      <div class="ruled-cell">
+        <span class="ruled-label">Owned by</span>
+        <div class="owners">${ownerChips(g)}</div>
       </div>
-      <div class="cell muted">
-        <span class="cell-label">Last played</span>
-        <div class="cell-body" title="${g.plays.total_plays ? plural(g.plays.total_plays, 'play', 'plays') : 'Never logged'}">
-          ${g.plays.last_play ? esc(prettyDate(g.plays.last_play, true)) : '—'}
-        </div>
+      <div class="ruled-cell" title="${g.plays.total_plays ? plural(g.plays.total_plays, 'play', 'plays') : 'Never logged'}">
+        <span class="ruled-label">Last played</span>
+        <span class="row-note">${g.plays.last_play ? esc(prettyDate(g.plays.last_play, true)) : 'Never'}</span>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 // The Settings card proves each download worked, in terms of what that source
@@ -668,7 +675,7 @@ function verifyRows(kind, source) {
   if (source.run) rows.push(['Saved as', `data/bgg-raw/${source.run}`]);
   if (source.last_error) {
     rows.push(['Last attempt failed',
-      `${prettyInstant(source.last_error.at, { withTime: true })}: ${source.last_error.message} \u2014 the download above is still in use.`]);
+      `${prettyInstant(source.last_error.at, { withTime: true })}: ${source.last_error.message}. The download above is still in use.`]);
   }
   return rows;
 }
@@ -780,7 +787,7 @@ function renderSettings() {
   $('#set-announce').value = state.settings.announcementsChannel;
   $('#set-notify').value = state.settings.notificationsChannel;
   $('#settings-hint').textContent =
-    `Reminders go out at ${state.reminder.timeLabel} ${state.reminder.timezone}. Saving reschedules the job straight away — no restart.`;
+    `Reminders go out at ${state.reminder.timeLabel} ${state.reminder.timezone}. Saving takes effect straight away.`;
 
   renderRemoteAccess();
 
@@ -789,11 +796,11 @@ function renderSettings() {
   // not. Describe what is stored in words instead.
   const captured = state.settings.bggRequest;
   $('#set-bgg-request').placeholder = captured
-    ? 'Saved — paste a fresh capture to replace it'
+    ? 'Saved. Paste a new capture to replace it.'
     : "curl 'https://api.geekgroup.app/api/groups/collection.json' -X POST -H 'Authorization: …' --data-raw '{…}'";
 
   $('#bgg-request-summary').textContent = captured
-    ? `✓ Saved: ${captured.method} ${captured.host}, ${plural(captured.headers.length, 'header', 'headers')}` +
+    ? `Saved: ${captured.method} ${captured.host}, ${plural(captured.headers.length, 'header', 'headers')}` +
       `${captured.secrets.length ? ` (including ${captured.secrets.join(' and ')})` : ''}` +
       `, ${captured.bodyBytes ? `${captured.bodyBytes}-byte body` : 'no body'}.`
     : 'No request saved yet.';
@@ -865,9 +872,9 @@ function renderRemoteAccess() {
 
   const sub = $('#remote-access-sub');
   if (sub) {
-    if (!ra.url) sub.textContent = 'LAN only';
-    else if (access === 'off' || ra.roleMissing) sub.textContent = 'Off';
-    else sub.textContent = 'On';
+    if (!ra.url) sub.textContent = 'Home network only.';
+    else if (access === 'off' || ra.roleMissing) sub.textContent = 'Off.';
+    else sub.textContent = 'On.';
   }
 
   const note = $('#remote-access-note');
@@ -877,12 +884,12 @@ function renderRemoteAccess() {
       text = 'Change these from your home network.';
     } else if (ra.roleMissing) {
       text = roleId
-        ? 'The selected role no longer exists in Discord — remote sign-in behaves as off until you pick another role.'
-        : 'Pick a role above — remote sign-in behaves as off until a role is selected.';
+        ? 'That role no longer exists in Discord. Remote sign-in is off until you pick another.'
+        : 'Pick a role. Remote sign-in is off until you do.';
     } else if (ra.url && !state.settings.announcementsChannel) {
       text = 'Set an announcements channel above so the bot knows which Discord server to check.';
     } else if (ra.url && !state.botConnected) {
-      text = 'Bot is offline — remote sign-in is unavailable until it reconnects.';
+      text = 'The bot is offline, so remote sign-in waits until it reconnects.';
     }
     note.textContent = text;
     note.hidden = !text;
@@ -892,18 +899,18 @@ function renderRemoteAccess() {
 // Only things you can act on. The bot's connection state lives in the header,
 // where it is always visible and costs no vertical space.
 function renderNotices() {
+  const notice = (text, action, label) => `<div class="mimic-banner mimic-tone-warning">
+      <span class="mimic-banner-text">${text}</span>
+      <span class="mimic-banner-actions">
+        <button class="mimic-button mimic-size-small" data-goto="${action}">${label}</button>
+      </span>
+    </div>`;
   const notes = [];
   if (state.unresolved) {
-    notes.push(`<div class="notice">
-      <span>${plural(state.unresolved, 'past night is', 'past nights are')} still waiting on an answer, which throws off how the rotation reads.</span>
-      <button class="btn sm" data-goto="history">Resolve</button>
-    </div>`);
+    notes.push(notice(`${plural(state.unresolved, 'past night needs', 'past nights need')} an outcome.`, 'history', 'Resolve'));
   }
   if (state.players.length > 0 && !state.settings.announcementsChannel) {
-    notes.push(`<div class="notice">
-      <span>No announcements channel is set, so nothing will be posted to Discord.</span>
-      <button class="btn sm" data-goto="settings">Set one</button>
-    </div>`);
+    notes.push(notice('No announcements channel is set, so nothing gets posted to Discord.', 'settings', 'Set one'));
   }
   $('#notices').innerHTML = notes.join('');
 }
@@ -914,8 +921,8 @@ function render() {
   if (document.title !== name) document.title = name;
 
   $('#bot-state').innerHTML = state.botConnected
-    ? '<span class="dot on"></span>Bot online'
-    : '<span class="dot off"></span>Bot offline';
+    ? '<span class="app-status-dot app-status-on"></span>Bot online'
+    : '<span class="app-status-dot app-status-off"></span>Bot offline';
   $('#bot-state').title = state.botConnected
     ? 'Connected to Discord.'
     : 'Not connected to Discord. Edits still save, but nothing will be announced until it reconnects.';
@@ -951,74 +958,78 @@ function openEditor(id) {
   editingId = id;
 
   const linkable = state.players.filter(p => p.discord_id);
-  $('#editor-title').textContent = prettyDate(entry.game_date, true);
-  $('#editor-sub').textContent = `Hosted by ${entry.host}`;
+  $('#editor-title').textContent = prettyDate(entry.game_date);
+  $('#editor-sub').textContent = `${entry.host} hosts.`;
+
+  const outcome = (value, label) =>
+    `<option value="${value}"${entry.status === value ? ' selected' : ''}>${label}</option>`;
+  const sent = (id, on, label) =>
+    `<label class="mimic-check"><input type="checkbox" id="${id}"${on ? ' checked' : ''}> ${label}</label>`;
 
   $('#editor-body').innerHTML = `
     <div class="form-row">
-      <div class="field narrow">
-        <label for="ed-date">Date</label>
-        <input type="date" id="ed-date" value="${esc(entry.game_date)}">
+      <div class="mimic-field form-field-date">
+        <label class="mimic-field-label" for="ed-date">Date</label>
+        <input class="mimic-input" type="date" id="ed-date" value="${esc(entry.game_date)}">
       </div>
-      <div class="field">
-        <label for="ed-host">Host</label>
-        <select id="ed-host">${hostOptions(entry.player_id)}</select>
+      <div class="mimic-field">
+        <label class="mimic-field-label" for="ed-host">Host</label>
+        <select class="mimic-input" id="ed-host">${hostOptions(entry.player_id)}</select>
       </div>
-      <div class="field narrow">
-        <label for="ed-status">Outcome</label>
-        <select id="ed-status">
-          <option value="pending"${entry.status === 'pending' ? ' selected' : ''}>Not answered</option>
-          <option value="completed"${entry.status === 'completed' ? ' selected' : ''}>Played</option>
-          <option value="skipped"${entry.status === 'skipped' ? ' selected' : ''}>Called off</option>
+      <div class="mimic-field">
+        <label class="mimic-field-label" for="ed-status">Outcome</label>
+        <select class="mimic-input" id="ed-status">
+          ${outcome('pending', 'No outcome yet')}
+          ${outcome('completed', 'Played')}
+          ${outcome('skipped', 'Called off')}
         </select>
       </div>
     </div>
 
-    <div class="field">
-      <label for="ed-notes">Notes</label>
-      <textarea id="ed-notes" maxlength="2000" placeholder="What got played, who turned up, why it was called off…">${esc(entry.notes)}</textarea>
+    <div class="mimic-field">
+      <label class="mimic-field-label" for="ed-notes">Notes</label>
+      <textarea class="mimic-input" id="ed-notes" maxlength="2000"
+                placeholder="What got played, who came, or why it was called off">${esc(entry.notes)}</textarea>
     </div>
 
-    <fieldset>
-      <legend>Replies</legend>
-      <div class="rsvps" id="ed-rsvps">${rsvpChips(entry.rsvps, { removable: true })}</div>
-      <div class="form-row" style="margin-top:.6rem">
-        <div class="field">
-          <label for="ed-rsvp-who">Player</label>
-          <select id="ed-rsvp-who">${linkable.map(p => `<option value="${esc(p.discord_id)}">${esc(p.name)}</option>`).join('') || '<option value="">No players have a Discord ID</option>'}</select>
+    <div class="step">
+      <div class="step-head"><h3 class="step-title">Replies</h3></div>
+      <div id="ed-rsvps">${replyNames(entry.rsvps, { removable: true })}</div>
+      <div class="form-row">
+        <div class="mimic-field">
+          <label class="mimic-field-label" for="ed-rsvp-who">Player</label>
+          <select class="mimic-input" id="ed-rsvp-who">${linkable.map(p => `<option value="${esc(p.discord_id)}">${esc(p.name)}</option>`).join('') || '<option value="">No players have a Discord ID</option>'}</select>
         </div>
-        <div class="field narrow">
-          <label for="ed-rsvp-status">Reply</label>
-          <select id="ed-rsvp-status">
+        <div class="mimic-field form-field-interval">
+          <label class="mimic-field-label" for="ed-rsvp-status">Reply</label>
+          <select class="mimic-input" id="ed-rsvp-status">
             <option value="going">In</option>
             <option value="tentative">Maybe</option>
             <option value="out">Out</option>
           </select>
         </div>
-        <div class="actions">
-          <button class="btn" id="ed-rsvp-add"${linkable.length ? '' : ' disabled'}>Set reply</button>
-        </div>
+        <button class="mimic-button" id="ed-rsvp-add"${linkable.length ? '' : ' disabled'}>Set reply</button>
       </div>
-    </fieldset>
+    </div>
 
-    <fieldset>
-      <legend>Already sent</legend>
-      <p class="hint" style="margin:0 0 .5rem">Untick something to let the bot send it again.</p>
-      <div class="form-row">
-        <label class="hint"><input type="checkbox" id="ed-notified"${entry.notified ? ' checked' : ''}> Host asked</label>
-        <label class="hint"><input type="checkbox" id="ed-reminder"${entry.reminder_sent ? ' checked' : ''}> Reminder posted</label>
-        <label class="hint"><input type="checkbox" id="ed-summary"${entry.summary_sent ? ' checked' : ''}> Summary posted</label>
+    <div class="step">
+      <div class="step-head"><h3 class="step-title">Already sent</h3></div>
+      <p class="form-hint">Untick one to let the bot send it again.</p>
+      <div class="check-row">
+        ${sent('ed-notified', entry.notified, 'Host asked')}
+        ${sent('ed-reminder', entry.reminder_sent, 'Reminder posted')}
+        ${sent('ed-summary', entry.summary_sent, 'Summary posted')}
       </div>
-    </fieldset>
+    </div>
 
     ${entry.status === 'pending' ? `
-    <fieldset>
-      <legend>Call this night off</legend>
-      <p class="hint" style="margin:0 0 .5rem">
-        ${esc(entry.host)} keeps their turn and takes the next slot; every later night moves forward one interval.
-      </p>
-      <button class="btn" id="ed-skip">Call off and shift the rotation</button>
-    </fieldset>` : ''}
+    <div class="step">
+      <div class="step-head"><h3 class="step-title">Call this night off</h3></div>
+      <p class="form-hint">${esc(entry.host)} keeps their turn and takes the next slot. Every later night moves one interval later.</p>
+      <div class="form-actions">
+        <button class="mimic-button" id="ed-skip">Call off and shift the rotation</button>
+      </div>
+    </div>` : ''}
   `;
 
   // RSVP edits apply immediately -- they are their own endpoints, and batching
@@ -1100,47 +1111,35 @@ function renderProposal() {
 
   const clash = proposal.some(p => p.collides);
   host.innerHTML = `
-    <div class="card" style="margin:.9rem 0 0">
-      <header>
-        <h2>Proposed rotation</h2>
-        <span class="sub">${plural(proposal.length, 'night', 'nights')} · not saved yet</span>
-      </header>
-      <div class="rows upcoming">
-        <div class="row row-head" aria-hidden="true"><div>Date</div><div>Host</div><div></div><div></div></div>
-        ${proposal.map((p, i) => `
-          <div class="row">
-            <div class="cell cell-date">
-              <span class="cell-label">Date</span>
-              <div class="cell-body">
-                <input type="date" value="${esc(p.game_date)}" data-prop-date="${i}" aria-label="Date for proposed night ${i + 1}">
-              </div>
-            </div>
-            <div class="cell">
-              <span class="cell-label">Host</span>
-              <div class="cell-body">
-                <select data-prop-host="${i}" aria-label="Host for proposed night ${i + 1}">${hostOptions(p.player_id)}</select>
-              </div>
-            </div>
-            <div class="cell">${p.collides ? '<span class="pill attention">Date already taken</span>' : ''}</div>
-            <div class="cell-actions">
-              <button class="btn sm quiet" data-prop-drop="${i}" aria-label="Remove proposed night ${i + 1}">Remove</button>
-            </div>
-          </div>`).join('')}
-      </div>
-      <div class="body">
-        <div class="form-row">
-          <div class="actions">
-            <button class="btn primary" id="rot-append"${clash ? ' disabled' : ''}>Add to schedule</button>
-            <button class="btn" id="rot-reroll">Reroll</button>
-            <button class="btn danger" id="rot-replace"${clash ? ' disabled' : ''}>Replace all upcoming</button>
-            <button class="btn quiet" id="rot-discard">Discard</button>
+    <div class="step-head"><h3 class="step-title">Proposed rotation</h3></div>
+    <p class="form-hint">${plural(proposal.length, 'night', 'nights')}, not saved yet.</p>
+    <div class="ruled-list proposal-list">
+      ${proposal.map((p, i) => `
+        <div class="ruled-row">
+          <div class="ruled-cell">
+            <input class="mimic-input" type="date" value="${esc(p.game_date)}" data-prop-date="${i}"
+                   aria-label="Date for proposed night ${i + 1}">
           </div>
-        </div>
-        <p class="hint">${clash
-          ? 'One of these dates already has a night on it. Change it or remove that row first.'
-          : '“Add” keeps the nights already scheduled. “Replace” clears every upcoming night first — past nights are never touched.'}</p>
-      </div>
-    </div>`;
+          <div class="ruled-cell">
+            <select class="mimic-input" data-prop-host="${i}"
+                    aria-label="Host for proposed night ${i + 1}">${hostOptions(p.player_id)}</select>
+          </div>
+          <div class="ruled-cell">${p.collides ? '<span class="row-note row-note-out">Date already taken.</span>' : ''}</div>
+          <div class="ruled-actions">
+            <button class="mimic-button mimic-size-small mimic-button-quiet" data-prop-drop="${i}"
+                    aria-label="Remove proposed night ${i + 1}">Remove</button>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="form-actions">
+      <button class="mimic-button mimic-button-primary" id="rot-append"${clash ? ' disabled' : ''}>Add to schedule</button>
+      <button class="mimic-button" id="rot-reroll">Reroll</button>
+      <button class="mimic-button mimic-button-danger" id="rot-replace"${clash ? ' disabled' : ''}>Replace all upcoming</button>
+      <button class="mimic-button mimic-button-quiet" id="rot-discard">Discard</button>
+    </div>
+    <p class="form-hint">${clash
+      ? 'A date is already taken. Change it or remove that night.'
+      : 'Add keeps the nights already scheduled. Replace clears every upcoming night first; past nights stay.'}</p>`;
 }
 
 async function rollRotation() {
@@ -1180,7 +1179,7 @@ function recheckCollisions() {
 // ---------------------------------------------------------------- tabs
 
 function showTab(name) {
-  $$('.tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+  $$('.app-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
   $$('main > section').forEach(s => { s.hidden = s.id !== `tab-${name}`; });
 }
 
@@ -1207,14 +1206,14 @@ function focusCard(id) {
 // ---------------------------------------------------------------- wiring
 
 document.addEventListener('DOMContentLoaded', () => {
-  $$('.tabs button').forEach(btn => {
+  $$('.app-tab').forEach(btn => {
     btn.onclick = () => showTab(btn.dataset.tab);
     // Left/right arrows move between tabs, which is what a tablist should do.
     btn.onkeydown = ev => {
       const dir = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
       if (!dir) return;
       ev.preventDefault();
-      const all = $$('.tabs button');
+      const all = $$('.app-tab');
       const next = all[(all.indexOf(btn) + dir + all.length) % all.length];
       next.focus();
       showTab(next.dataset.tab);
@@ -1233,19 +1232,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
   // --- upcoming ---
-  $('#upcoming-rows').onchange = ev => {
-    const row = ev.target.closest('.row');
-    if (!row) return;
-    const id = Number(row.dataset.id);
-    if (ev.target.dataset.act === 'date') {
-      mutate(`schedule/${id}`, { method: 'PATCH', body: { game_date: ev.target.value } }, 'Date moved');
-    } else if (ev.target.dataset.act === 'host') {
-      mutate(`schedule/${id}`, { method: 'PATCH', body: { player_id: Number(ev.target.value) } }, 'Host changed');
-    }
-  };
   $('#upcoming-rows').onclick = ev => {
     const button = ev.target.closest('button[data-act="edit"]');
-    if (button) openEditor(Number(button.closest('.row').dataset.id));
+    if (button) openEditor(Number(button.closest('.ruled-row').dataset.id));
   };
 
   $('#add-night').onclick = () => {
@@ -1260,17 +1249,17 @@ document.addEventListener('DOMContentLoaded', () => {
   // --- history ---
   $('#history-rows').onchange = ev => {
     if (ev.target.dataset.act !== 'status') return;
-    const id = Number(ev.target.closest('.row').dataset.id);
+    const id = Number(ev.target.closest('.ruled-row').dataset.id);
     mutate(`schedule/${id}`, { method: 'PATCH', body: { status: ev.target.value } }, 'Outcome recorded');
   };
   $('#history-rows').onclick = ev => {
     const button = ev.target.closest('button[data-act="edit"]');
-    if (button) openEditor(Number(button.closest('.row').dataset.id));
+    if (button) openEditor(Number(button.closest('.ruled-row').dataset.id));
   };
 
   // --- players ---
   $('#player-rows').onchange = ev => {
-    const row = ev.target.closest('.row');
+    const row = ev.target.closest('.ruled-row');
     if (!row) return;
     const id = Number(row.dataset.id);
     const act = ev.target.dataset.act;
@@ -1308,7 +1297,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#player-rows').onclick = ev => {
     const button = ev.target.closest('button[data-act="remove"]');
     if (!button) return;
-    const id = Number(button.closest('.row').dataset.id);
+    const id = Number(button.closest('.ruled-row').dataset.id);
     const player = state.players.find(p => p.id === id);
     if (confirm(`Remove ${player.name}?\n\nThis also deletes every night they hosted, past and future. To keep their history, untick "in rotation" instead.`)) {
       mutate(`players/${id}`, { method: 'DELETE' }, 'Player removed');
@@ -1384,6 +1373,13 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   // --- games ---
+  // Mimic's clear button. Its own script isn't loaded, so wire it here.
+  $('#games-search-clear').onclick = () => {
+    const box = $('#games-search');
+    box.value = '';
+    box.dispatchEvent(new Event('input'));
+    box.focus();
+  };
   $('#games-search').oninput = ev => {
     gameFilter = ev.target.value;
     renderGames();
@@ -1395,7 +1391,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Delegated: the chips are re-rendered on every sync and every filter change,
   // so binding them individually would mean rebinding them just as often.
   $('#games-statuses').onclick = ev => {
-    const chip = ev.target.closest('.chip');
+    const chip = ev.target.closest('.mimic-toggle-chip');
     if (!chip || chip.disabled) return;
     if (chip.id === 'games-status-all') pickedStatuses.clear();
     else if (!pickedStatuses.delete(chip.dataset.status)) pickedStatuses.add(chip.dataset.status);
@@ -1460,7 +1456,7 @@ document.addEventListener('DOMContentLoaded', () => {
       library.imports = data.imports;
       renderImportOptions();
       $('#games-import-file').value = data.file;
-      toast(`Saved ${data.file} — press Load into Geekgroup source to use it`);
+      toast(`Saved ${data.file}. Press Load into Geekgroup source to use it.`);
     } catch (err) {
       toast(err.message, true);
     } finally {

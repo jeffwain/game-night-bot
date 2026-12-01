@@ -1,810 +1,1285 @@
 /* Game Night control panel.
  *
- * Hand-written, no framework, no build step. The container this runs in exists
- * to idle between cron ticks; shipping a bundler to style four screens would
- * cost more than the bot does.
+ * Hand-written, no build step. Mimic UI (reset, tokens, components) loads
+ * first, from the synced copies in mimic/; this file sets Mimic's tokens and
+ * knobs for the panel's look, then adds the pieces Mimic doesn't have.
  *
- * Layout rule of thumb: every screen is a stack of cards, and every card is
- * either a LIST (rows you scan) or a FORM (fields you fill). Mixing the two in
- * one card is what made the first version read as a spreadsheet.
+ * The look borrows from tabletop rulebooks: parchment and navy, gold hairline
+ * rules that fade at their ends, banner plates for section titles, and one
+ * serif family. The approved preview is in docs/superpowers/specs/.
  */
 
-:root {
-  color-scheme: light dark;
-
-  --bg: #f4f5f7;
-  --panel: #ffffff;
-  --panel-2: #f7f8fa;
-  --line: #e2e5ea;
-  --line-strong: #cbd1da;
-  --ink: #16191d;
-  --ink-2: #4a515b;
-  --ink-dim: #6b7480;
-  --accent: #4f46e5;
-  --accent-ink: #ffffff;
-  --accent-soft: #eef0fe;
-  --going: #0f7a45;
-  --tentative: #9a6700;
-  --out: #b42318;
-  --warn-bg: #fff8ea;
-  --warn-line: #f0c674;
-  --warn-ink: #6b4e00;
-  --danger: #b42318;
-
-  --r-sm: 6px;
-  --r: 10px;
-  --r-lg: 14px;
-  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .08);
-
-  /* One place to retune row rhythm. */
-  --row-y: .7rem;
-  --gutter: 1rem;
+/* ── Fonts - Merriweather ────────────────────────────────────────────────── */
+/* Self-hosted: the CSP allows nothing off-origin. Three cuts, each in a
+   latin and latin-ext file, so most pages fetch only the latin ones. */
+@font-face {
+  font-family: Merriweather;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/merriweather/merriweather-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #101216;
-    --panel: #191c21;
-    --panel-2: #1f2329;
-    --line: #2c313a;
-    --line-strong: #3d444f;
-    --ink: #e9ecf1;
-    --ink-2: #b6bdc8;
-    --ink-dim: #8d96a3;
-    --accent: #8b83ff;
-    --accent-ink: #14121f;
-    --accent-soft: #23213a;
-    --going: #46cf8b;
-    --tentative: #e0b341;
-    --out: #f2837a;
-    --warn-bg: #2a2417;
-    --warn-line: #6a5a2a;
-    --warn-ink: #e6d3a3;
-    --danger: #f2837a;
-    --shadow: none;
+@font-face {
+  font-family: Merriweather;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/merriweather/merriweather-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: Merriweather;
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/merriweather/merriweather-latin-400-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: Merriweather;
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/merriweather/merriweather-latin-ext-400-italic.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: Merriweather;
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url("fonts/merriweather/merriweather-latin-900-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: Merriweather;
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url("fonts/merriweather/merriweather-latin-ext-900-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ── Adapter - Palette ───────────────────────────────────────────────────── */
+/* Parchment and navy with gold rules. Dark is its own scheme, not an
+   inversion: a deep navy page, plates raised a step above it, and gold that
+   glows a little brighter. */
+:root {
+  --gn-page: light-dark(oklch(0.95 0.018 85), oklch(0.17 0.022 255));
+  --gn-paper: light-dark(oklch(0.985 0.01 85), oklch(0.21 0.026 255));
+  --gn-tan: light-dark(oklch(0.9 0.035 85), oklch(0.25 0.03 255));
+  --gn-plate: light-dark(oklch(0.29 0.045 255), oklch(0.27 0.045 255));
+  --gn-on-plate: oklch(0.95 0.018 85);
+  --gn-gold: light-dark(oklch(0.68 0.09 80), oklch(0.76 0.1 80));
+  --gn-gold-text: light-dark(oklch(0.5 0.09 75), oklch(0.82 0.08 82));
+  --gn-rule: light-dark(oklch(0.72 0.07 80), oklch(0.6 0.08 80 / 0.7));
+  --gn-section-rule: light-dark(oklch(0.6 0.09 78), var(--gn-gold));
+  --gn-glow: light-dark(oklch(1 0 0 / 0.7), oklch(0.76 0.1 80 / 0.1));
+  --gn-primary: light-dark(oklch(0.44 0.09 165), oklch(0.5 0.1 162));
+  --gn-on-primary: oklch(0.97 0.01 85);
+  --gn-in: light-dark(oklch(0.52 0.12 150), oklch(0.7 0.14 150));
+  --gn-maybe: light-dark(oklch(0.66 0.13 70), oklch(0.78 0.13 75));
+  --gn-out: light-dark(oklch(0.5 0.16 25), oklch(0.66 0.15 25));
+  --gn-ink-on-light: oklch(0.2 0.03 255);
+
+  --color-surface-1: var(--gn-page);
+  --color-surface-2: var(--gn-paper);
+  --color-surface-3: var(--gn-tan);
+  --color-border: var(--gn-rule);
+  --color-border-strong: var(--gn-gold);
+  --color-text: light-dark(oklch(0.24 0.015 255), oklch(0.93 0.015 85));
+  --color-text-dim: light-dark(oklch(0.42 0.015 255), oklch(0.78 0.015 85));
+  --color-text-muted: var(--gn-gold-text);
+  --color-accent: var(--gn-gold-text);
+  --color-success: var(--gn-in);
+  --color-warning: var(--gn-maybe);
+  --color-error: var(--gn-out);
+}
+
+/* ── Adapter - Type ──────────────────────────────────────────────────────── */
+/* Merriweather only. Black capitals for banners, Black for names, Regular
+   for reading, Italic for notes. Body runs small: the face is large on its
+   body, so 13px reads like 15px in most sans faces. */
+:root {
+  --font-body: Merriweather, Georgia, serif;
+  --font-ui: var(--font-body);
+  --font-display: var(--font-body);
+  --font-data: var(--font-body);
+  --gn-caps-tracking: 0.04em;
+
+  /* Black is the heaviest cut, so capitals get a hairline stroke on top. */
+  --gn-caps-stroke: 0.025em;
+
+  --control-block-size: 2rem;
+  --control-font-size: var(--text-xs);
+  --mimic-field-label-weight: 900;
+  --mimic-field-gap: var(--space-1);
+  --mimic-empty-title-size: var(--text-sm);
+  --mimic-empty-title-weight: 900;
+}
+
+/* ── Adapter - Controls ──────────────────────────────────────────────────── */
+/* Square corners. The primary action is a deep green: nothing else on the
+   page is green at that size, so it stands apart from the navy and gold in
+   both schemes without reading as blue. */
+:root {
+  --mimic-button-radius: 0;
+  --mimic-button-weight: 900;
+  --mimic-button-bg: var(--gn-paper);
+  --mimic-button-border: var(--gn-gold);
+  --mimic-button-primary-bg: var(--gn-primary);
+  --mimic-button-primary-text: var(--gn-on-primary);
+  --mimic-button-primary-border: var(--gn-primary);
+  --mimic-input-radius: 0;
+  --mimic-input-bg: var(--gn-paper);
+  --mimic-input-border: var(--gn-rule);
+  --mimic-chip-radius: 0;
+  --mimic-banner-radius: 0;
+  --mimic-tab-transform: none;
+  --mimic-tab-tracking: normal;
+  --mimic-tab-indicator: transparent;
+  --mimic-tab-weight-active: 900;
+  --mimic-tab-text-active: var(--gn-on-plate);
+  --mimic-tab-font-size: var(--text-sm);
+}
+
+/* ── Adapter - Rules and Layout ──────────────────────────────────────────── */
+/* Every rule fades at its open ends instead of stopping dead. */
+:root {
+  --gn-shell-width: 60rem;
+  --gn-gutter: var(--space-6);
+  --gn-section-bleed: var(--space-16);
+  --gn-date-tile-size: 3rem;
+  --gn-fade-both: linear-gradient(90deg, transparent, var(--gn-rule) 12%, var(--gn-rule) 88%, transparent);
+  --gn-fade-out: linear-gradient(90deg, var(--gn-gold), transparent);
+  --gn-fade-vertical: linear-gradient(transparent, var(--gn-rule) 25%, var(--gn-rule) 75%, transparent);
+}
+
+/* ── Page - Base ─────────────────────────────────────────────────────────── */
+/* Section rules run past the content edge; clip keeps them from adding a
+   sideways scroll on narrow windows. */
+body {
+  overflow-x: clip;
+  background: var(--gn-page);
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* Date pickers render taller than text inputs in a serif; pin them so the
+   labels in a row line up. */
+:where(input, select).mimic-input {
+  block-size: var(--control-block-size);
+  padding-block: 0;
+}
+
+:where(input[type="checkbox"]) {
+  accent-color: var(--gn-primary);
+}
+
+a {
+  color: inherit;
+  text-decoration-color: var(--gn-gold);
+  text-underline-offset: 0.2em;
+}
+
+code {
+  padding-inline: 0.25em;
+  background: var(--gn-tan);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.page-shell {
+  max-inline-size: var(--gn-shell-width);
+  margin-inline: auto;
+  padding-inline: var(--gn-gutter);
+}
+
+.page-main {
+  padding-block: var(--space-8) var(--space-16);
+}
+
+/* A tab's sections stack with room between them. :not([hidden]) so the
+   display here never shows a hidden tab. */
+.tab-panel:not([hidden]) {
+  display: grid;
+  gap: var(--space-12);
+}
+
+body.busy .page-main {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+/* ── Page - Header ───────────────────────────────────────────────────────── */
+/* The glow fades out inside the header, so the solid tab bar below it never
+   cuts it off. */
+.app-header {
+  padding-block-start: var(--space-5);
+  background: radial-gradient(ellipse 70% 100% at 50% 0, var(--gn-glow), transparent);
+  text-align: center;
+}
+
+.app-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  color: var(--gn-gold-text);
+  font-style: italic;
+}
+
+.app-header-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+}
+
+.app-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.app-status-dot {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  border-radius: 50%;
+  background: var(--app-status-tone, var(--gn-gold));
+  box-shadow: 0 0 0.375rem var(--app-status-tone, var(--gn-gold));
+}
+
+.app-status-on {
+  --app-status-tone: var(--gn-in);
+}
+
+.app-status-off {
+  --app-status-tone: var(--gn-out);
+}
+
+.app-session-form {
+  display: inline;
+}
+
+.app-signout {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--gn-gold);
+  text-underline-offset: 0.2em;
+}
+
+.app-title {
+  margin-block-start: var(--space-1);
+  font-size: var(--text-2xl);
+  font-weight: 900;
+  letter-spacing: var(--gn-caps-tracking);
+  line-height: var(--leading-tight);
+  text-transform: uppercase;
+  -webkit-text-stroke: var(--gn-caps-stroke) currentcolor;
+}
+
+/* Hairline that fades out both ways from a small diamond. */
+.app-title-ornament {
+  position: relative;
+  inline-size: min(20rem, 70%);
+  block-size: var(--border-width);
+  margin-block: var(--space-3) var(--space-5);
+  margin-inline: auto;
+  background: linear-gradient(90deg, transparent, var(--gn-gold) 35%, var(--gn-gold) 65%, transparent);
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    inline-size: 0.375rem;
+    block-size: 0.375rem;
+    background: var(--gn-gold);
+    translate: -50% -50%;
+    rotate: 45deg;
   }
 }
 
-* { box-sizing: border-box; }
-
-html { -webkit-text-size-adjust: 100%; }
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--ink);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-
-/* Anything focusable gets the same visible ring. Never remove it: this panel
-   is entirely keyboard-operable and several controls have no other affordance. */
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: var(--r-sm);
-}
-
-.shell { max-width: 62rem; margin: 0 auto; padding: 0 var(--gutter); }
-
-/* ── header ──────────────────────────────────────────────────────────────── */
-
-header {
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-}
-.head {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-  flex-wrap: wrap;
-  padding: .85rem 0;
-}
-.head h1 {
-  font-size: 1.05rem;
-  margin: 0;
-  letter-spacing: -.01em;
-  font-weight: 650;
-}
-.head .spacer { flex: 1 1 auto; }
-.head .meta {
-  color: var(--ink-dim);
-  font-size: .82rem;
-  white-space: nowrap;
-}
-.head .session-info {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  font-size: .82rem;
-  white-space: nowrap;
-}
-.head .session-info[hidden] { display: none; }
-.head .inline-form { display: inline; margin: 0; }
-
-/* Status is a single line of text with a dot, not a banner. A permanent
-   banner for a normal state trains you to ignore banners. */
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: .4rem;
-  font-size: .82rem;
-  color: var(--ink-dim);
-}
-.dot {
-  width: .5rem; height: .5rem;
-  border-radius: 50%;
-  background: var(--ink-dim);
-  flex: none;
-}
-.dot.on { background: var(--going); }
-.dot.off { background: var(--out); }
-
-/* ── tabs ────────────────────────────────────────────────────────────────── */
-
-nav {
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+/* ── Page - Tabs ─────────────────────────────────────────────────────────── */
+/* The strip sticks to the top so a long Games list keeps its tabs in reach.
+   "safe" keeps a strip that scrolls on a phone from clipping its first tab. */
+.app-tabs-bar {
   position: sticky;
-  top: 0;
+  inset-block-start: 0;
   z-index: 5;
+  border-block-end: var(--border-width) solid;
+  border-image: var(--gn-fade-both) 1;
+  background: var(--gn-page);
 }
-.tabs {
-  display: flex;
-  gap: .1rem;
-  overflow-x: auto;
-  scrollbar-width: none;
+
+.app-tabs {
+  justify-content: safe center;
+  gap: var(--space-1);
+  padding-block: var(--space-2);
+  border-block-end: 0;
 }
-.tabs::-webkit-scrollbar { display: none; }
-.tabs button {
-  appearance: none;
-  border: 0;
-  background: none;
-  color: var(--ink-dim);
-  font: inherit;
-  font-size: .92rem;
-  padding: .7rem .8rem;
-  border-bottom: 2px solid transparent;
-  cursor: pointer;
-  white-space: nowrap;
+
+.app-tab {
+  --plate-height: 2.125rem;
+  --plate-fill: transparent;
+  --plate-edge: transparent;
+
+  margin-block-end: 0;
+  padding-block: 0;
+  border-block-end: 0;
+
+  &[aria-selected="true"] {
+    --plate-fill: var(--gn-plate);
+    --plate-edge: var(--gn-gold);
+  }
+}
+
+.app-tab-count {
+  opacity: 0.65;
+  font-weight: 400;
+}
+
+/* ── Plates - Base ───────────────────────────────────────────────────────── */
+/* A label on a plate with 45° points. The gold edge is one clipped layer
+   and the fill another, inset so the edge is the same width on the points
+   as on the flats: at 45° that means √2 times the width sideways and a
+   point shorter by the edge width. */
+.plate,
+.app-tab {
+  --plate-edge-width: 0.125rem;
+
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: .4rem;
-}
-.tabs button:hover { color: var(--ink-2); }
-.tabs button[aria-selected="true"] {
-  color: var(--ink);
-  border-bottom-color: var(--accent);
-  font-weight: 620;
-}
-.tabs .count {
-  font-size: .72rem;
-  font-variant-numeric: tabular-nums;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0 .38rem;
-  min-width: 1.35rem;
-  text-align: center;
-  color: var(--ink-dim);
-}
-.tabs button[aria-selected="true"] .count {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--accent);
+  block-size: var(--plate-height);
+  padding-inline: calc(var(--plate-height) / 2 + var(--space-4));
+
+  &::before,
+  &::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    clip-path: polygon(
+      var(--plate-point) 0,
+      calc(100% - var(--plate-point)) 0,
+      100% 50%,
+      calc(100% - var(--plate-point)) 100%,
+      var(--plate-point) 100%,
+      0 50%
+    );
+  }
+
+  &::before {
+    --plate-point: calc(var(--plate-height) / 2);
+
+    inset: 0;
+    background: var(--plate-edge);
+  }
+
+  &::after {
+    --plate-point: calc(var(--plate-height) / 2 - var(--plate-edge-width));
+
+    inset-block: var(--plate-edge-width);
+    inset-inline: calc(var(--plate-edge-width) * 1.4142);
+    background: var(--plate-fill);
+  }
 }
 
-main { padding: 1.15rem 0 4rem; }
-section[hidden] { display: none; }
+/* ── Plates - Banner ─────────────────────────────────────────────────────── */
+.plate-banner {
+  --plate-height: 2.5rem;
+  --plate-fill: var(--gn-plate);
+  --plate-edge: var(--gn-gold);
 
-/* ── cards ───────────────────────────────────────────────────────────────── */
-
-.card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow);
-  margin-bottom: 1rem;
-  overflow: hidden;
-}
-.card > header {
-  display: flex;
-  align-items: baseline;
-  gap: .6rem;
-  flex-wrap: wrap;
-  padding: .8rem 1rem;
-  border-bottom: 1px solid var(--line);
-  background: none;
-}
-.card > header h2 {
-  margin: 0;
-  font-size: .95rem;
-  font-weight: 620;
-  letter-spacing: -.005em;
-}
-.card > header .sub {
-  color: var(--ink-dim);
-  font-size: .82rem;
-}
-.card > header .spacer { flex: 1 1 auto; }
-.card > header .btn { align-self: center; }
-.card > .body { padding: 1rem; }
-.card > .body > :first-child { margin-top: 0; }
-.card > .body > :last-child { margin-bottom: 0; }
-
-/* Search + filters sit on the list, not in the title row: the two checkboxes
-   have to stay visible, and the header already has the sync buttons. */
-.games-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .55rem .9rem;
-  padding: .55rem 1rem;
-  border-bottom: 1px solid var(--line);
-}
-.games-tools input[type="search"] {
-  flex: 1 1 14rem;
-  min-width: 10rem;
-}
-.games-tools label {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
-  font-size: .85rem;
-  color: var(--ink-2);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-/* ── rows ────────────────────────────────────────────────────────────────── */
-
-/* Grid rather than <table>: the columns are declared once here, so nothing
-   sprawls to fill the viewport, and the whole thing restacks on a phone
-   without a horizontal scrollbar hiding the buttons. */
-.rows { display: flex; flex-direction: column; }
-.row {
-  display: grid;
-  gap: .5rem .75rem;
-  align-items: center;
-  padding: var(--row-y) 1rem;
-  border-top: 1px solid var(--line);
-}
-.rows > .row:first-child { border-top: 0; }
-.row:hover { background: var(--panel-2); }
-
-.row-head {
-  padding-top: .5rem;
-  padding-bottom: .5rem;
-  background: var(--panel-2);
-  border-top: 0;
-  border-bottom: 1px solid var(--line);
-  font-size: .72rem;
+  flex: none;
+  color: var(--gn-on-plate);
+  font-size: var(--text-base);
+  font-weight: 900;
+  letter-spacing: var(--gn-caps-tracking);
+  line-height: 1;
   text-transform: uppercase;
-  letter-spacing: .06em;
-  color: var(--ink-dim);
-  font-weight: 600;
+  white-space: nowrap;
+  -webkit-text-stroke: var(--gn-caps-stroke) currentcolor;
 }
-.row-head:hover { background: var(--panel-2); }
 
-/* Upcoming: date | host | rsvps | actions */
-.rows.upcoming .row { grid-template-columns: 11rem minmax(7rem, 12rem) minmax(0, 1fr) auto; }
-/* History: date | host | outcome | who came | actions */
-.rows.history .row { grid-template-columns: 10rem minmax(6rem, 9rem) 10.5rem minmax(0, 1fr) auto; }
-/* Players: name | discord | bgg | in-rotation | nights | actions */
-.rows.players .row { grid-template-columns: minmax(7rem, 1fr) minmax(8rem, 12rem) minmax(8rem, 12rem) 7rem 5rem auto; }
-/* Games: name | our avg | group avg | bgg | owners | last played */
-.rows.games .row { grid-template-columns: minmax(10rem, 1fr) 4rem 6rem 4rem minmax(8rem, 16rem) 8rem; }
-
-/* Ratings read as a column of numbers to compare, so line up the decimals. */
-.rows.games .row > .cell:nth-child(2) .cell-body,
-.rows.games .row > .cell:nth-child(3) .cell-body,
-.rows.games .row > .cell:nth-child(4) .cell-body { font-variant-numeric: tabular-nums; }
-
-/* Box art sits in the Name cell rather than its own column: it identifies the
-   row, it is not data to compare. Fixed box, so a missing image costs nothing
-   in alignment. BGG thumbnails are ~200x150 of varying aspect; contain keeps
-   the whole box visible instead of cropping the title off it. */
-.name-body {
+/* ── Sections - Head ─────────────────────────────────────────────────────── */
+/* The banner's point lines up with the content's edge, and its rule runs
+   past the content on both sides: fading in from the left margin, holding
+   most of the way across, then fading out beyond the right edge. Buttons
+   that belong to the section sit at the content edge, after the rule. */
+.section-head {
   display: flex;
   align-items: center;
-  gap: .65rem;
-}
-.name-text { min-width: 0; }
-.name-text .pill { margin-left: .2rem; }
-.thumb {
-  flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--r-sm);
-  object-fit: contain;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-}
-.thumb-empty { display: inline-block; }
+  margin-inline: calc(var(--gn-section-bleed) * -1);
 
-.owners { display: flex; flex-wrap: wrap; gap: .25rem .4rem; }
-.owner {
-  display: inline-flex;
+  &::before,
+  &::after {
+    content: "";
+    block-size: var(--border-width);
+  }
+
+  &::before {
+    flex: 0 0 var(--gn-section-bleed);
+    background: linear-gradient(90deg, transparent, var(--gn-section-rule));
+  }
+
+  &::after {
+    order: 1;
+    flex: 1 1 auto;
+    background: linear-gradient(90deg, var(--gn-section-rule) 70%, transparent);
+  }
+}
+
+.section-head-actions {
+  order: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-inline-end: var(--gn-section-bleed);
+  padding-inline-start: var(--space-3);
+}
+
+/* With actions the rule stops at them, so it can't fade past the edge. */
+.section-head:has(.section-head-actions)::after {
+  background: linear-gradient(90deg, var(--gn-section-rule), color-mix(in oklab, var(--gn-section-rule) 30%, transparent));
+}
+
+.section-note {
+  margin-block: var(--space-3) var(--space-4);
+  color: var(--gn-gold-text);
+  font-style: italic;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.section-body {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+}
+
+/* Arriving from another tab's link to this section: the banner's edge
+   lights up while the flash class is on. */
+.page-section:focus {
+  outline: none;
+}
+
+.page-section.flash .plate-banner {
+  --plate-edge: var(--gn-on-plate);
+}
+
+/* ── Sections - Steps ────────────────────────────────────────────────────── */
+/* An optional number in a small diamond, the step's name, then a rule
+   fading out. */
+.step-head {
+  display: flex;
   align-items: center;
-  gap: .3rem;
-  font-size: .82rem;
-  white-space: nowrap;
-}
-.owner .avatar {
-  width: 1.15rem;
-  height: 1.15rem;
-  border-radius: 50%;
-  object-fit: cover;
-  background: var(--panel-2);
+  gap: var(--space-3);
+
+  &::after {
+    content: "";
+    flex: 1 1 auto;
+    block-size: var(--border-width);
+    background: var(--gn-fade-out);
+  }
 }
 
-.cell-date { font-variant-numeric: tabular-nums; }
-.cell-actions { display: flex; gap: .35rem; justify-content: flex-end; }
-.cell-label { display: none; }   /* shown only in the stacked layout */
-.cell-body { min-width: 0; }
+.step-number {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  margin-inline: 0.25rem;
+  color: var(--gn-on-plate);
+  font-size: var(--text-xs);
+  font-weight: 900;
 
-.caption {
-  display: block;
-  font-size: .78rem;
-  color: var(--ink-dim);
-  margin-top: .15rem;
-}
-.caption.soon { color: var(--tentative); font-weight: 560; }
-.when { font-weight: 560; }
-
-.muted { color: var(--ink-dim); }
-.nowrap { white-space: nowrap; }
-
-/* ── controls ────────────────────────────────────────────────────────────── */
-
-input, select, textarea, button { font: inherit; color: inherit; }
-
-input, select, textarea {
-  background: var(--panel);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
-  padding: .34rem .45rem;
-  max-width: 100%;
-  min-width: 0;
-}
-input:hover, select:hover, textarea:hover { border-color: var(--ink-dim); }
-input:disabled, select:disabled, textarea:disabled {
-  background: var(--panel-2);
-  color: var(--ink-dim);
-  cursor: not-allowed;
-}
-textarea { width: 100%; resize: vertical; min-height: 4.5rem; line-height: 1.45; }
-/* A date/time input renders its own picker glyph, and browsers do not shrink
-   the text to fit. Too narrow a field silently clips to "10/06/202(". */
-input[type="date"], input[type="time"] { width: 100%; min-width: 8.75rem; }
-select { width: 100%; }
-input[type="checkbox"] { width: 1rem; height: 1rem; accent-color: var(--accent); }
-
-.btn {
-  --btn-bg: var(--panel);
-  --btn-line: var(--line-strong);
-  --btn-ink: var(--ink);
-  background: var(--btn-bg);
-  border: 1px solid var(--btn-line);
-  color: var(--btn-ink);
-  border-radius: var(--r-sm);
-  padding: .34rem .7rem;
-  cursor: pointer;
-  white-space: nowrap;
-  font-size: .9rem;
-}
-.btn:hover:not(:disabled) { border-color: var(--ink-dim); background: var(--panel-2); }
-.btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:disabled { opacity: .5; cursor: not-allowed; }
-
-.btn.primary {
-  --btn-bg: var(--accent);
-  --btn-line: var(--accent);
-  --btn-ink: var(--accent-ink);
-  font-weight: 600;
-}
-.btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
-
-.btn.danger { --btn-ink: var(--danger); }
-.btn.danger:hover:not(:disabled) { --btn-line: var(--danger); background: var(--panel-2); }
-
-.btn.quiet { --btn-line: transparent; --btn-ink: var(--ink-dim); background: none; }
-.btn.quiet:hover:not(:disabled) { --btn-line: var(--line-strong); --btn-ink: var(--ink); }
-
-.btn.sm { padding: .22rem .5rem; font-size: .82rem; }
-
-.linkish {
-  background: none; border: 0; padding: 0;
-  color: var(--accent); cursor: pointer;
-  font-size: inherit; text-decoration: underline;
-  text-underline-offset: 2px;
+  /* The square turns on its own layer so the number stays upright. */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border: var(--border-width) solid var(--gn-gold);
+    background: var(--gn-plate);
+    rotate: 45deg;
+  }
 }
 
-/* ── forms ───────────────────────────────────────────────────────────────── */
-
-.field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
-.field[hidden] { display: none; }
-.field > label, .field-label {
-  font-size: .78rem;
-  font-weight: 560;
-  color: var(--ink-2);
+.step-title {
+  font-size: var(--text-sm);
+  font-weight: 900;
 }
-.field .hint { font-size: .78rem; color: var(--ink-dim); }
 
+.step {
+  display: grid;
+  gap: var(--space-3);
+
+  & + & {
+    margin-block-start: var(--space-6);
+  }
+}
+
+/* ── Forms - Layout ──────────────────────────────────────────────────────── */
 .form-row {
   display: flex;
   flex-wrap: wrap;
-  gap: .75rem;
-  align-items: flex-end;
-}
-.form-row > .field { flex: 1 1 11rem; max-width: 22rem; }
-.form-row > .field.narrow { flex: 0 0 10rem; }
-.form-row > .field.tiny { flex: 0 0 6rem; }
-.form-row > .actions { display: flex; gap: .5rem; }
+  gap: var(--space-3);
+  align-items: end;
 
-.hint { color: var(--ink-dim); font-size: .85rem; }
-p.hint { margin: .55rem 0 0; }
+  & > .mimic-field {
+    flex: 1 1 12rem;
+    max-inline-size: 22rem;
+  }
 
-fieldset {
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: .75rem .9rem .9rem;
-  margin: 0;
-  min-width: 0;
-}
-/* A unit that belongs to the field before it, not a field of its own. So it
-   aligns with the input, not with the label sitting above the input. */
-.suffix {
-  align-self: flex-end;
-  padding-bottom: .45rem;
-  color: var(--ink-dim);
-  font-size: .88rem;
-  white-space: nowrap;
+  & > .form-field-date {
+    flex: 0 0 10rem;
+  }
+
+  & > .form-field-interval {
+    flex: 0 0 7rem;
+  }
+
+  & > .form-field-host {
+    flex: 0 0 10rem;
+  }
 }
 
-fieldset legend {
-  font-size: .78rem;
-  font-weight: 560;
-  color: var(--ink-2);
-  padding: 0 .3rem;
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
-/* ── chips ───────────────────────────────────────────────────────────────── */
+.form-hint,
+.mimic-field-hint {
+  color: var(--gn-gold-text);
+  font-size: var(--text-xs);
+  font-style: italic;
 
-/* Status filter: toggle buttons, not checkboxes. Ten checkboxes read as a form
-   to fill in; a row of pressed/unpressed chips reads as a filter you are
-   already looking through. */
-.status-filter { gap: .4rem; padding-top: .45rem; padding-bottom: .55rem; }
-.chip {
-  display: inline-flex;
+  &:empty {
+    display: none;
+  }
+}
+
+.mimic-field[hidden] {
+  display: none;
+}
+
+/* Pasted code, like the captured cURL request, reads in monospace. */
+.code-input {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  line-height: 1.45;
+}
+
+/* A unit inside the field's border, so "days" reads as part of the value.
+   No spinner: it sat between the number and the unit. */
+.input-with-unit {
+  position: relative;
+  display: block;
+
+  .mimic-input {
+    padding-inline-end: 3rem;
+    appearance: textfield;
+  }
+
+  .mimic-input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+}
+
+.input-unit {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-3);
+  display: flex;
   align-items: center;
-  gap: .35rem;
-  font: inherit;
-  font-size: .8rem;
-  font-weight: 540;
-  padding: .2rem .6rem;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--panel);
-  color: var(--ink-2);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.chip:hover:not(:disabled) { border-color: var(--accent); color: var(--ink); }
-.chip[aria-pressed="true"] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.chip:disabled { opacity: .45; cursor: default; }
-.chip-n {
-  font-size: .72rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-dim);
-}
-.chip[aria-pressed="true"] .chip-n { color: inherit; opacity: .8; }
-.chip.clear { border-style: dashed; background: transparent; }
-.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-
-.pill {
-  display: inline-block;
-  font-size: .74rem;
-  font-weight: 560;
-  padding: .1rem .45rem;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
-  background: var(--panel-2);
-  color: var(--ink-dim);
-  white-space: nowrap;
-}
-.pill.played { color: var(--going); border-color: color-mix(in srgb, var(--going) 45%, transparent); }
-.pill.status-prev_owned { color: var(--ink-dim); border-style: dashed; }
-.pill.status-wishlist,
-.pill.status-want_to_buy,
-.pill.status-preordered { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.pill.status-want_to_play { color: var(--going); border-color: color-mix(in srgb, var(--going) 45%, transparent); }
-.pill.status-for_trade { color: var(--tentative); border-color: color-mix(in srgb, var(--tentative) 45%, transparent); }
-.pill.calledoff { color: var(--out); border-color: color-mix(in srgb, var(--out) 45%, transparent); }
-.pill.attention {
-  color: var(--warn-ink);
-  border-color: var(--warn-line);
-  background: var(--warn-bg);
-}
-
-.rsvps { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
-.who {
-  font-size: .8rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  padding: .05rem .5rem;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: .3rem;
-}
-.who.going { color: var(--going); border-color: color-mix(in srgb, var(--going) 40%, transparent); }
-.who.tentative { color: var(--tentative); border-color: color-mix(in srgb, var(--tentative) 40%, transparent); }
-.who.out { color: var(--out); border-color: color-mix(in srgb, var(--out) 40%, transparent); text-decoration: line-through; }
-.who .drop { color: inherit; opacity: .75; }
-.who .drop:hover { opacity: 1; }
-
-.tags { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .25rem; }
-
-/* ── notices ─────────────────────────────────────────────────────────────── */
-
-.notice {
-  display: flex;
-  gap: .6rem;
-  align-items: flex-start;
-  border: 1px solid var(--warn-line);
-  background: var(--warn-bg);
-  color: var(--warn-ink);
-  border-radius: var(--r);
-  padding: .65rem .85rem;
-  margin-bottom: 1rem;
-  font-size: .89rem;
-}
-.notice .btn { margin-left: auto; flex: none; }
-
-/* Empty states carry the next action rather than just saying "nothing here".
-   On a fresh install this is the entire onboarding. */
-.empty {
-  padding: 2rem 1rem 2.25rem;
-  text-align: center;
-  color: var(--ink-dim);
-}
-.empty h3 {
-  margin: 0 0 .35rem;
-  font-size: 1rem;
-  font-weight: 620;
-  color: var(--ink);
-}
-.empty p { margin: 0 auto .9rem; max-width: 34rem; font-size: .89rem; }
-.empty .steps {
-  list-style: none;
-  margin: 0 auto .9rem;
-  padding: 0;
-  max-width: 26rem;
-  text-align: left;
-  font-size: .89rem;
-  display: flex;
-  flex-direction: column;
-  gap: .4rem;
-}
-.empty .steps li {
-  display: flex;
-  gap: .55rem;
-  align-items: baseline;
-}
-.empty .steps .n {
-  flex: none;
-  width: 1.35rem; height: 1.35rem;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: .75rem;
-  font-weight: 650;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.empty .steps li.done { color: var(--ink-dim); }
-.empty .steps li.done .n { background: var(--panel-2); color: var(--going); }
-
-/* ── dialog ──────────────────────────────────────────────────────────────── */
-
-dialog {
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--panel);
-  color: var(--ink);
-  padding: 0;
-  width: min(38rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 3rem);
-  overflow: visible;
-  box-shadow: 0 12px 32px rgba(16, 24, 40, .18);
-}
-dialog::backdrop { background: rgba(12, 16, 22, .5); }
-dialog > header {
-  display: flex;
-  align-items: baseline;
-  gap: .5rem;
-  padding: .85rem 1rem;
-  border-bottom: 1px solid var(--line);
-  background: none;
-}
-dialog h2 { margin: 0; font-size: 1rem; font-weight: 620; }
-dialog .sub { color: var(--ink-dim); font-size: .82rem; }
-dialog .body {
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-height: min(64vh, 34rem);
-  overflow-y: auto;
-}
-dialog .foot {
-  padding: .75rem 1rem;
-  border-top: 1px solid var(--line);
-  display: flex;
-  gap: .5rem;
-  align-items: center;
-}
-dialog .foot .spacer { flex: 1 1 auto; }
-
-/* ── toast ───────────────────────────────────────────────────────────────── */
-
-#toast {
-  position: fixed;
-  left: 50%;
-  bottom: 1.25rem;
-  transform: translateX(-50%) translateY(.75rem);
-  background: var(--ink);
-  color: var(--bg);
-  padding: .55rem 1rem;
-  border-radius: 999px;
-  font-size: .88rem;
-  opacity: 0;
+  color: var(--gn-gold-text);
+  font-style: italic;
   pointer-events: none;
-  transition: opacity .15s ease, transform .15s ease;
-  max-width: min(92vw, 34rem);
-  z-index: 40;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
-}
-#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-#toast.error { background: var(--danger); color: #fff; }
-
-body.busy { cursor: progress; }
-body.busy main { opacity: .55; }
-
-.sr-only {
-  position: absolute; width: 1px; height: 1px;
-  padding: 0; margin: -1px; overflow: hidden;
-  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
-/* ── narrow view ─────────────────────────────────────────────────────────── */
+/* ── Buttons ─────────────────────────────────────────────────────────────── */
+/* Card stock: a hairline frame inset from the edge, no shadow, and no
+   movement when pressed. The frame is an outline, so focus gets its own
+   ring outside the button. */
+.mimic-button {
+  outline: var(--border-width) solid color-mix(in oklab, currentcolor 30%, transparent);
+  outline-offset: -0.25rem;
 
-/* Below this the grid columns stop earning their keep: cells get too narrow to
-   read and the action buttons end up behind a horizontal scrollbar. Restack
-   each row as a small card, with the column headings moved inline as labels. */
-@media (max-width: 760px) {
-  :root { --gutter: .75rem; }
-
-  .rows .row-head { display: none; }
-
-  .rows .row {
-    grid-template-columns: 1fr !important;
-    gap: .5rem;
-    padding: .85rem 1rem;
-    align-items: stretch;
+  &:where(:hover):where(:not(:disabled)) {
+    outline-color: color-mix(in oklab, currentcolor 60%, transparent);
   }
-  .rows .row > * { min-width: 0; }
 
-  /* Label beside the control rather than above it. Stacking them cost three
-     extra lines per field, which turned five nights into a very long scroll. */
-  .rows .row > .cell {
-    display: flex;
-    gap: .6rem;
-    align-items: baseline;
+  /* Mimic nudges a pressed button down 1px; on a flat button that reads as
+     the border slipping, so it stays put. */
+  &:active {
+    translate: none;
   }
-  .cell-label {
-    display: block;
-    flex: 0 0 4.75rem;
-    font-size: .72rem;
-    text-transform: uppercase;
-    letter-spacing: .04em;
-    color: var(--ink-dim);
-    font-weight: 600;
-    margin: 0;
-    padding-top: .45rem;
+
+  &:focus-visible {
+    outline: var(--focus-width) solid var(--gn-gold);
+    outline-offset: 0.1875rem;
   }
-  .rows .row > .cell > .cell-body { flex: 1 1 auto; }
 
-  .cell-actions {
-    justify-content: stretch;
-    gap: .5rem;
-    padding-top: .25rem;
-    padding-left: 5.35rem;
+  &:where(.mimic-size-small) {
+    outline-offset: -0.1875rem;
   }
-  .cell-actions .btn { flex: 1 1 auto; }
 
-  .card > header { padding: .75rem .85rem; }
-  .card > .body { padding: .85rem; }
-
-  dialog { width: calc(100vw - 1rem); }
-  dialog .body { max-height: 68vh; }
+  &:where(:not(.mimic-size-small)) {
+    padding-inline: var(--space-5);
+  }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * { transition-duration: .01ms !important; animation-duration: .01ms !important; }
-  .btn:active:not(:disabled) { transform: none; }
+/* Quiet buttons show their frame only on hover, so they don't read as
+   disabled ones. */
+.mimic-button-quiet:not(:hover, :focus-visible) {
+  outline-color: transparent;
 }
 
-/* ── collection steps ────────────────────────────────────────────────────── */
+/* ── Ruled List - Rows ───────────────────────────────────────────────────── */
+/* Lists are ruled tables: hairlines between rows that fade at both ends,
+   and a vertical rule after the lead column that fades top and bottom. Each
+   list sets its own columns with --ruled-columns. */
+.ruled-list {
+  border-block: var(--border-width) solid;
+  border-image: var(--gn-fade-both) 1;
+}
 
-/* The Update collection card is a procedure, so it reads like one: numbered
-   steps divided by a rule, each carrying its own buttons next to the words
-   explaining them. */
-.step { padding: 1rem 0 .25rem; border-top: 1px solid var(--line); }
-.step:first-of-type { margin-top: .75rem; }
-.step h3 {
-  display: flex;
+.ruled-row {
+  display: grid;
+  grid-template-columns: var(--ruled-columns);
+  gap: var(--space-5);
   align-items: center;
-  gap: .5rem;
-  margin: 0 0 .4rem;
-  font-size: .95rem;
+  padding-block: var(--space-3);
+
+  & + & {
+    border-block-start: var(--border-width) solid;
+    border-image: var(--gn-fade-both) 1;
+  }
 }
-.step-n {
-  display: inline-grid;
+
+/* The lead cell carries the vertical rule, stretched to the row's height. */
+.ruled-lead {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-inline-size: 0;
+  margin-block: calc(var(--space-3) * -1);
+  padding-block: var(--space-3);
+  padding-inline-start: var(--space-5);
+  border-inline-start: var(--border-width) solid;
+  border-image: var(--gn-fade-vertical) 1;
+}
+
+.ruled-cell {
+  min-inline-size: 0;
+}
+
+.ruled-actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: end;
+}
+
+/* Column labels: one italic line over the list, not a shaded header. */
+.ruled-head {
+  padding-block: var(--space-2);
+  color: var(--gn-gold-text);
+  font-style: italic;
+}
+
+/* Shown only when a row stacks on a phone. */
+.ruled-label {
+  display: none;
+}
+
+.row-title {
+  font-size: var(--text-sm);
+  font-weight: 900;
+  overflow-wrap: anywhere;
+}
+
+.row-note {
+  color: var(--gn-gold-text);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.row-note-maybe {
+  color: var(--gn-maybe);
+}
+
+.row-note-out {
+  color: var(--gn-out);
+}
+
+.row-number {
+  font-weight: 900;
+}
+
+/* ── Ruled List - Date Tile ──────────────────────────────────────────────── */
+.date-tile {
+  display: grid;
+  place-content: center;
+  justify-self: center;
+  inline-size: var(--gn-date-tile-size);
+  block-size: var(--gn-date-tile-size);
+  border: var(--border-width) solid var(--gn-gold);
+  outline: var(--border-width) solid color-mix(in oklab, var(--gn-gold) 45%, transparent);
+  outline-offset: 0.1875rem;
+  background: var(--gn-plate);
+  color: var(--gn-on-plate);
+  line-height: 1.05;
+  text-align: center;
+}
+
+.date-tile-month {
+  font-size: 0.625rem;
+  font-weight: 900;
+  letter-spacing: var(--gn-caps-tracking);
+  text-transform: uppercase;
+}
+
+.date-tile-day {
+  font-size: var(--text-lg);
+  font-weight: 900;
+}
+
+/* The next night turns gold and glows a little. */
+.date-tile-soon {
+  background: var(--gn-gold);
+  box-shadow: 0 0 1rem color-mix(in oklab, var(--gn-gold) 35%, transparent);
+  color: var(--gn-ink-on-light);
+}
+
+/* A night that has happened: paper, not navy. */
+.date-tile-past {
+  background: var(--gn-paper);
+  color: var(--color-text);
+}
+
+/* ── Ruled List - Replies ────────────────────────────────────────────────── */
+/* Counts sit in ringed round tokens, like markers on a score track. */
+.reply-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.reply-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.reply-token {
+  display: grid;
   place-items: center;
-  width: 1.4rem;
-  height: 1.4rem;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
   border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: .78rem;
-  font-weight: 700;
-}
-.step .form-row { margin: .6rem 0; }
-
-/* Arriving from the Games tab's Update collection button. */
-.card.flash { animation: card-flash 1.6s ease-out; }
-.card:focus { outline: none; }
-@keyframes card-flash {
-  0%, 30% { box-shadow: 0 0 0 3px var(--accent), var(--shadow); }
-  100% { box-shadow: var(--shadow); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .card.flash { animation: none; box-shadow: 0 0 0 3px var(--accent), var(--shadow); }
+  background: var(--reply-tone);
+  box-shadow:
+    0 0 0 0.125rem var(--gn-page),
+    0 0 0 0.1875rem color-mix(in oklab, var(--reply-tone) 70%, transparent);
+  color: light-dark(var(--gn-on-plate), var(--gn-ink-on-light));
+  font-style: normal;
+  font-weight: 900;
 }
 
-@media (max-width: 760px) {
-  .rows.games .name-body { align-items: flex-start; }
-  .status-filter { overflow-x: auto; flex-wrap: nowrap; }
+.reply-count-in {
+  --reply-tone: var(--gn-in);
 }
 
-/* Per-source verification: what the last download actually brought in. A
-   definition list, because every line is "this, for that source". */
-.verify {
+.reply-count-maybe {
+  --reply-tone: var(--gn-maybe);
+}
+
+.reply-count-out {
+  --reply-tone: var(--gn-out);
+}
+
+/* People with a reply, in the edit dialog: names in the reply's tone, with
+   a quiet × to clear one. */
+.reply-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.reply-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  color: var(--reply-tone);
+  font-weight: 900;
+}
+
+.reply-name-out {
+  text-decoration: line-through;
+}
+
+.reply-drop {
+  padding-inline: var(--space-1);
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+
+  &:hover {
+    opacity: 1;
+  }
+}
+
+/* ── Lists - Columns ─────────────────────────────────────────────────────── */
+/* Every row is its own grid, so a list with a label row gives its actions a
+   fixed width: an auto column would size differently in the label row. */
+.upcoming-list {
+  --ruled-columns: calc(var(--gn-date-tile-size) + var(--space-8)) minmax(0, 1fr) auto auto;
+}
+
+.proposal-list {
+  --ruled-columns: minmax(0, 11rem) minmax(0, 11rem) minmax(0, 1fr) auto;
+}
+
+.history-list {
+  --ruled-columns: calc(var(--gn-date-tile-size) + var(--space-8)) minmax(0, 1fr) 10rem minmax(0, 1fr) auto;
+}
+
+.players-list {
+  --ruled-columns: minmax(8rem, 1fr) minmax(8rem, 11rem) minmax(8rem, 11rem) 6rem 4rem 5.5rem;
+}
+
+.games-list {
+  --ruled-columns: minmax(12rem, 1fr) 3.5rem 4.5rem 3.5rem minmax(8rem, 14rem) 7rem;
+}
+
+/* ── Games - Tools ───────────────────────────────────────────────────────── */
+.games-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  align-items: center;
+
+  .mimic-search {
+    flex: 1 1 16rem;
+  }
+}
+
+.status-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.toggle-chip-clear {
+  border-style: dashed;
+  background: transparent;
+}
+
+/* ── Games - Rows ────────────────────────────────────────────────────────── */
+/* Box art sits in the name cell: it identifies the row rather than being
+   data to compare. A fixed box keeps half-illustrated lists even. */
+.game-name {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.game-thumb {
+  flex: none;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border: var(--border-width) solid var(--gn-rule);
+  background: var(--gn-paper);
+  object-fit: contain;
+}
+
+.game-title {
+  font-weight: 900;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--gn-gold);
+  }
+}
+
+.owners {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.owner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.owner-avatar {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+/* ── Settings - Verification ─────────────────────────────────────────────── */
+/* What each source's last download brought in: "this, for that source". */
+.source-verify {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: .25rem 1rem;
-  margin: .6rem 0 .75rem;
-  padding: .6rem .8rem;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: var(--panel-2);
-  font-size: .84rem;
-}
-.verify dt { color: var(--ink-dim); }
-.verify dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.verify.failed { border-color: var(--warn-line); background: var(--warn-bg); }
-.verify.failed dt:last-of-type,
-.verify.failed dd:last-of-type { color: var(--warn-ink); }
+  border-block: var(--border-width) solid;
+  border-image: var(--gn-fade-both) 1;
 
-@media (max-width: 760px) {
-  .verify { grid-template-columns: 1fr; gap: 0; }
-  .verify dd { margin-bottom: .35rem; }
+  dt,
+  dd {
+    padding-block: var(--space-1);
+  }
+
+  dt {
+    padding-inline-end: var(--space-5);
+    color: var(--gn-gold-text);
+    font-style: italic;
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.source-verify.failed :is(dt, dd):last-of-type {
+  color: var(--gn-out);
+}
+
+.setup-steps {
+  padding-inline-start: var(--space-5);
+}
+
+/* ── Notices ─────────────────────────────────────────────────────────────── */
+.notices {
+  display: grid;
+  gap: var(--space-3);
+
+  &:not(:empty) {
+    margin-block-end: var(--space-8);
+  }
+
+  .mimic-banner {
+    font-size: var(--text-xs);
+    font-style: italic;
+  }
+}
+
+/* ── Empty States ────────────────────────────────────────────────────────── */
+.mimic-empty {
+  --mimic-empty-border: 0;
+  --mimic-empty-padding-block: var(--space-8);
+
+  font-size: var(--text-xs);
+
+  .mimic-empty-hint {
+    color: var(--gn-gold-text);
+    font-style: italic;
+  }
+}
+
+.empty-steps {
+  display: grid;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+  text-align: start;
+
+  li {
+    display: flex;
+    gap: var(--space-3);
+    align-items: center;
+  }
+}
+
+/* ── Toast ───────────────────────────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  inset-block-end: var(--space-5);
+  inset-inline-start: 50%;
+  z-index: 40;
+  max-inline-size: min(92vw, 34rem);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
+  border: var(--border-width) solid var(--gn-gold);
+  outline: var(--border-width) solid color-mix(in oklab, var(--gn-gold) 45%, transparent);
+  outline-offset: -0.25rem;
+  background: var(--gn-plate);
+  color: var(--gn-on-plate);
+  opacity: 0;
+  pointer-events: none;
+  translate: -50% 0.75rem;
+  transition:
+    opacity var(--transition-fast),
+    translate var(--transition-fast);
+
+  &.show {
+    opacity: 1;
+    translate: -50% 0;
+  }
+
+  &.error {
+    border-color: var(--gn-out);
+    background: color-mix(in oklab, var(--gn-out) 80%, black);
+  }
+}
+
+/* ── Dialog ──────────────────────────────────────────────────────────────── */
+.editor-dialog {
+  inline-size: min(40rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 3rem);
+  margin: auto;
+  padding: 0;
+  border: var(--border-width) solid var(--gn-gold);
+  outline: var(--border-width) solid color-mix(in oklab, var(--gn-gold) 45%, transparent);
+  outline-offset: -0.375rem;
+  background: var(--gn-page);
+  color: var(--color-text);
+
+  /* A column whose body scrolls, so the footer's buttons are always in view. */
+  &[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  &::backdrop {
+    background: oklch(0.15 0.02 255 / 0.6);
+  }
+}
+
+.editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  padding: var(--space-6) var(--space-6) 0;
+}
+
+.editor-body {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-6);
+  min-block-size: 0;
+  padding: var(--space-6);
+  overflow-y: auto;
+}
+
+.editor-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-4) var(--space-6) var(--space-6);
+  border-block-start: var(--border-width) solid;
+  border-image: var(--gn-fade-both) 1;
+}
+
+.editor-foot-spacer {
+  flex: 1 1 auto;
+}
+
+.check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+/* ── Plates - Wrapping ───────────────────────────────────────────────────── */
+/* Banners holding text we don't control (the group's name, a date) wrap on a
+   narrow screen instead of pushing the page sideways. */
+:is(.auth-body, .editor-head) .plate-banner {
+  block-size: auto;
+  min-block-size: var(--plate-height);
+  padding-block: var(--space-2);
+  text-align: center;
+  white-space: normal;
+}
+
+/* ── Sign-in Pages ───────────────────────────────────────────────────────── */
+.auth-page {
+  display: grid;
+  place-content: center;
+  min-block-size: 100dvh;
+  padding: var(--space-6) var(--gn-gutter);
+  text-align: center;
+}
+
+.auth-body {
+  display: grid;
+  gap: var(--space-4);
+  justify-items: center;
+  max-inline-size: 26rem;
+}
+
+/* ── Schedule - Steps ────────────────────────────────────────────────────── */
+/* Each step's four parts share rows with the other step's (subgrid), so the
+   fields and buttons line up across both columns whatever the note's length. */
+.schedule-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  gap: var(--space-4) var(--space-10);
+  margin-block-start: var(--space-6);
+}
+
+.schedule-step {
+  display: grid;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
+}
+
+.proposal {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-start: var(--space-8);
+
+  &:empty {
+    display: none;
+  }
+}
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+/* Below this the columns stop earning their keep. Rows restack with the
+   lead (date or name) first and labels shown beside each value. */
+@media (width <= 47.5rem) {
+  :root {
+    --gn-gutter: var(--space-4);
+    --gn-section-bleed: var(--gn-gutter);
+  }
+
+  .app-header-meta {
+    justify-content: center;
+  }
+
+  .section-head {
+    flex-wrap: wrap;
+  }
+
+  .section-head-actions {
+    order: 3;
+    flex-basis: 100%;
+    margin-block-start: var(--space-3);
+    margin-inline-start: var(--gn-section-bleed);
+    padding-inline-start: 0;
+  }
+
+  .ruled-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-4);
+    align-items: start;
+  }
+
+  .ruled-row:has(> .date-tile) {
+    grid-template-columns: var(--gn-date-tile-size) minmax(0, 1fr) auto;
+
+    & > :not(.date-tile, .ruled-actions) {
+      grid-column: 2 / -1;
+    }
+
+    & > .date-tile {
+      grid-row: span 3;
+      justify-self: start;
+    }
+
+    & > .ruled-lead {
+      grid-column: 2;
+    }
+
+    & > .ruled-actions {
+      grid-row: 1;
+      grid-column: 3;
+    }
+  }
+
+  .ruled-row:not(:has(> .date-tile)) > :not(.ruled-lead, .ruled-actions) {
+    grid-column: 1 / -1;
+  }
+
+  .ruled-lead {
+    margin-block: 0;
+    padding-block: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+
+  .ruled-cell {
+    display: flex;
+    gap: var(--space-3);
+    align-items: baseline;
+  }
+
+  .ruled-label {
+    display: block;
+    flex: 0 0 6rem;
+    color: var(--gn-gold-text);
+    font-style: italic;
+  }
+
+  .ruled-head {
+    display: none;
+  }
+
+  /* A phone shows three ratings on one line, label above value, so a long
+     games list isn't five lines a game. */
+  .game-rating > .ruled-label {
+    flex: none;
+  }
+
+  .games-list .ruled-row:not(.ruled-head) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    & > .game-rating {
+      grid-column: auto;
+      flex-direction: column;
+      gap: 0;
+    }
+  }
+
+  .schedule-steps {
+    row-gap: var(--space-8);
+  }
+
+  .schedule-step {
+    grid-row: auto;
+    grid-template-rows: none;
+    gap: var(--space-4);
+  }
+
+  .source-verify {
+    grid-template-columns: 1fr;
+
+    dd {
+      padding-block-start: 0;
+    }
+  }
 }

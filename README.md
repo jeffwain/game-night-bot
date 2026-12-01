@@ -126,6 +126,28 @@ that JSON — one page, or an array of pages — or the group's CSV export, then
 **Upload** it on the Games tab (or copy it into `data/bgg-import/` and
 **Import**). CSV has no per-person owners or ratings.
 
+### How the two sources combine
+
+BGG supplies box art and each linked player's statuses (owned, previously
+owned, wishlist, want to play, for trade). Geekgroup adds what BGG's
+collection API leaves out: weight, best and recommended player counts,
+estimated value and the group rating. It also has statuses for everyone in
+the Geekgroup, but only players linked on the Players tab count.
+
+Each source keeps its own last download, so syncing one never erases the
+other. Every download rebuilds the collection: each field comes from
+whichever source has it, and from the newer download when both do, so a
+ten-day-old BGG picture still shows when a two-day-old Geekgroup download has
+none. Statuses and ratings are per person, taken only from the newest source
+that includes that person, so a game sold since an older download doesn't
+reappear. Games only unlinked people have are left out.
+
+The Geekgroup capture has to be the whole cURL request, not just the URL.
+It's an undocumented `POST` whose JSON body carries the group and filters,
+and whose sign-in rides on session cookies. Without those the API answers
+`200` with a large public group instead of an error, so the sync checks the
+page count and stops rather than pulling thousands of strangers' games.
+
 ## Config
 
 Almost everything is `/admin config` or the Settings tab. From the environment:

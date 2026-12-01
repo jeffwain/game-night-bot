@@ -10,6 +10,7 @@ data/games.json
 data/*.tmp
 data/bgg-raw/
 data/bgg-import/
+data/sources/
 docker-compose.yml
 
 # Test scratch dirs

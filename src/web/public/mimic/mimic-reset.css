@@ -1,0 +1,59 @@
+/* mimic-ui 0.1.1 · sha256:4d9964180d144f5d · generated copy, edit in mimic-ui and re-sync. */
+/* mimic-ui reset: a small modern reset. Optional; skip it in projects that
+   restyle another app's markup (Foundry, 5etools) or already have one. */
+
+@layer mimic.reset, mimic.tokens, mimic.components;
+
+@layer mimic.reset {
+  /* ── Reset - Box Model ─────────────────────────────────────────────────── */
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  * {
+    margin: 0;
+  }
+
+  /* ── Reset - Document ──────────────────────────────────────────────────── */
+  html {
+    text-size-adjust: none;
+    -webkit-text-size-adjust: none;
+  }
+
+  body {
+    min-block-size: 100dvh;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── Reset - Media ─────────────────────────────────────────────────────── */
+  :where(img, picture, video, canvas, svg) {
+    display: block;
+    max-inline-size: 100%;
+  }
+
+  /* ── Reset - Form Controls ─────────────────────────────────────────────── */
+  :where(input, button, textarea, select) {
+    font: inherit;
+    color: inherit;
+  }
+
+  :where(button, [role="button"], label:has(input)) {
+    cursor: pointer;
+  }
+
+  /* ── Reset - Text ──────────────────────────────────────────────────────── */
+  :where(p, h1, h2, h3, h4, h5, h6) {
+    overflow-wrap: break-word;
+  }
+
+  :where(h1, h2, h3, h4, h5, h6) {
+    text-wrap: balance;
+  }
+
+  :where(p) {
+    text-wrap: pretty;
+  }
+}
