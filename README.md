@@ -57,7 +57,7 @@ The logs print an invite link. Add the bot to your server, click through the
 setup card, then:
 
 ```
-/player add name: Alice user: @alice
+/player add name: Space Ghost user: @spaceghost
 /update new start_date: <pick a date>
 ```
 

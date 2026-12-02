@@ -155,8 +155,8 @@ try {
   // ---------- 5. ACCESS RULES, CACHE & ROLE LIST ----------
   console.log('\n5. Access rules and caching');
   const membersById = {
-    '1001': { id: '1001', displayName: 'Alice', roles: ['role-crew'] },
-    '1002': { id: '1002', displayName: 'Bob', roles: [] }
+    '1001': { id: '1001', displayName: 'Space Ghost', roles: ['role-crew'] },
+    '1002': { id: '1002', displayName: 'Zorak', roles: [] }
   };
   const guildRoles = new Map([['role-crew', 'Game Crew']]);
   let lookupCalls = 0;

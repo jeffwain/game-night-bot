@@ -587,7 +587,7 @@ export async function handleApi(request) {
   } catch (err) {
     if (err instanceof ApiError) return { status: err.status, payload: { error: err.message } };
     // database.js throws plain Errors with messages written for humans
-    // ("Player \"Bob\" not found."), so they are safe to pass straight through.
+    // ("Player \"Zorak\" not found."), so they are safe to pass straight through.
     console.error('Web API error:', err.message);
     return { status: 400, payload: { error: err.message || 'Request failed.' } };
   }

@@ -21,7 +21,7 @@ const backups = (pfx) => fs.existsSync(`${DIR}/backups`)
 
 // ---------- 1. BACKUP CHURN ----------
 console.log('\n1. Backup tiering');
-db.addPlayer('Alice', '1'); db.addPlayer('Bob', '2');
+db.addPlayer('Space Ghost', '1'); db.addPlayer('Zorak', '2');
 const rollingAfterRealWrites = backups('db_backup_').length;
 assert.equal(rollingAfterRealWrites, 2, 'two distinct writes -> two rolling backups');
 ok('distinct writes still produce rolling backups');
@@ -118,17 +118,17 @@ function fakeAc(commandName, optName, value) {
   };
 }
 
-let f = fakeAc('player', 'name', 'al');
+let f = fakeAc('player', 'name', 'gh');
 await handleAutocomplete(f.interaction);
-assert.deepEqual(f.result.map(c => c.value), ['Alice'], 'substring filter on roster');
-ok('/player name: typing "al" narrows to Alice');
+assert.deepEqual(f.result.map(c => c.value), ['Space Ghost'], 'substring filter on roster');
+ok('/player name: typing "gh" narrows to Space Ghost');
 
 db.createSchedule([{ player_id: 1, game_date: today(3) }, { player_id: 2, game_date: today(10) }]);
 f = fakeAc('update', 'player', '');
 await handleAutocomplete(f.interaction);
 assert.equal(f.result.length, 2);
-assert.match(f.result[0].name, /^Alice - /, 'label carries the date');
-assert.equal(f.result[0].value, 'Alice', 'value stays the bare name the handler looks up');
+assert.match(f.result[0].name, /^Space Ghost - /, 'label carries the date');
+assert.equal(f.result[0].value, 'Space Ghost', 'value stays the bare name the handler looks up');
 ok('/update done player: suggests only pending hosts, labelled with their date');
 
 f = fakeAc('update', 'start_date', '');
@@ -305,7 +305,7 @@ ok('setEntryDate ripples collisions forward and never double-books a night');
 // is CANCELLED, not handed to the next host. Everyone keeps their turn and
 // their relative position; only the dates move.
 db.clearPendingSchedule();
-// Roster is Alice, Bob -- so this rotation is Alice, Bob, Alice.
+// Roster is Space Ghost, Zorak -- so this rotation is Space Ghost, Zorak, Space Ghost.
 db.createSchedule([
   { player_id: roster[0].id, game_date: '2026-10-01' },
   { player_id: roster[1].id, game_date: '2026-10-08' },
@@ -401,27 +401,27 @@ console.log('\nLogged plays');
 const { attendeesForPlay, searchPlayables, playPayload, parsePlayQuantity } = await import('./plays.js');
 
 const group = [
-  { id: 1, name: 'Alice', discord_id: '11', bgg_username: 'ada' },
-  { id: 2, name: 'Bob', discord_id: '22', bgg_username: 'bob' },
-  { id: 3, name: 'Cara', discord_id: '33', bgg_username: null },
+  { id: 1, name: 'Space Ghost', discord_id: '11', bgg_username: 'ada' },
+  { id: 2, name: 'Zorak', discord_id: '22', bgg_username: 'zorak' },
+  { id: 3, name: 'Brak', discord_id: '33', bgg_username: null },
   { id: 4, name: 'Dan', discord_id: '44', bgg_username: 'dan' }
 ];
 const night = {
   player_id: 1,
-  playerName: 'Alice',
+  playerName: 'Space Ghost',
   playerDiscordId: '11',
   rsvps: { 11: 'going', 22: 'going', 33: 'tentative', 44: 'out', 99: 'going' }
 };
 
 const table = attendeesForPlay(night, group);
-assert.deepEqual(table.map(p => p.name), ['Alice', 'Bob'],
+assert.deepEqual(table.map(p => p.name), ['Space Ghost', 'Zorak'],
   'host + I\'m in only; maybes, outs, and strangers off the roster are dropped');
 assert.equal(table[0].username, 'ada');
-assert.equal(table[1].username, 'bob');
+assert.equal(table[1].username, 'zorak');
 ok('a logged play seats the host and everyone marked I\'m in');
 
 const hostOut = attendeesForPlay({ ...night, rsvps: { 11: 'out', 22: 'going' } }, group);
-assert.deepEqual(hostOut.map(p => p.name), ['Alice', 'Bob'],
+assert.deepEqual(hostOut.map(p => p.name), ['Space Ghost', 'Zorak'],
   'the host is on the play even if they RSVP\'d out of their own night');
 ok('the host is always on the play');
 
@@ -457,7 +457,7 @@ assert.equal(body.objectid, 13);
 assert.equal(body.playdate, '2026-09-14');
 assert.equal(body.location, 'Dice Monster');
 assert.equal(body.quantity, 3);
-assert.deepEqual(body.players.map(p => p.username), ['ada', 'bob']);
+assert.deepEqual(body.players.map(p => p.username), ['ada', 'zorak']);
 ok('the geekplay body names the game, the night, the table, and how many plays');
 
 db.appendSchedule([{ player_id: 1, game_date: '2099-03-01' }]);

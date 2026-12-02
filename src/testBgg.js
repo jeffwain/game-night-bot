@@ -371,7 +371,7 @@ try {
     objectId: 13,
     playdate: '2026-09-14',
     location: 'Game Night',
-    players: [{ name: 'Alice', username: 'ada' }]
+    players: [{ name: 'Space Ghost', username: 'ada' }]
   });
   let posted;
   await plays.logPlay(session, payload, {

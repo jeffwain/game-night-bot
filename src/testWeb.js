@@ -59,7 +59,8 @@ try {
     ['/', 'id="app-name"'],
     ['/app.css', '--gn-page'],
     ['/app.js', 'control panel'],
-    ['/search.js', 'export function searchGames']
+    ['/search.js', 'export function searchGames'],
+    ['/theme.js', 'gn-color-scheme']
   ]) {
     const res = await req('GET', path);
     assert.equal(res.status, 200, `${path} should serve`);
@@ -185,15 +186,15 @@ try {
 
   // ---------- 3. READ MODEL ----------
   console.log('\n3. State');
-  db.addPlayer('Alice', '100000000000000001');
-  db.addPlayer('Bob', '100000000000000002');
-  db.addPlayer('Carol');
+  db.addPlayer('Space Ghost', '100000000000000001');
+  db.addPlayer('Zorak', '100000000000000002');
+  db.addPlayer('Brak');
   db.appendSchedule([{ player_id: 1, game_date: '2099-01-05' }, { player_id: 2, game_date: '2099-01-12' }]);
 
   let state = (await req('GET', '/api/state')).json;
   assert.equal(state.players.length, 3);
   assert.equal(state.upcoming.length, 2, 'two future nights');
-  assert.equal(state.upcoming[0].host, 'Alice', 'upcoming is sorted ascending');
+  assert.equal(state.upcoming[0].host, 'Space Ghost', 'upcoming is sorted ascending');
   assert.equal(state.botConnected, false, 'no client was passed');
   ok('GET /api/state returns players, schedule, settings and stats');
 
@@ -268,7 +269,7 @@ try {
   ok('PATCH moves a night');
 
   after = (await req('PATCH', `/api/schedule/${target.id}`, { player_id: 2 })).json;
-  assert.equal(after.upcoming[0].host, 'Bob');
+  assert.equal(after.upcoming[0].host, 'Zorak');
   assert.equal(after.upcoming[0].notified, false, 'a new host has not been asked yet');
   ok('PATCH changes the host and clears the "already asked" flag');
 
@@ -276,7 +277,7 @@ try {
     discord_id: '100000000000000001', status: 'going'
   })).json;
   assert.equal(after.upcoming[0].counts.going, 1);
-  assert.equal(after.upcoming[0].rsvps[0].name, 'Alice', 'a linked player resolves to their name');
+  assert.equal(after.upcoming[0].rsvps[0].name, 'Space Ghost', 'a linked player resolves to their name');
   ok('RSVPs can be set from the panel and resolve to player names');
 
   after = (await req('DELETE', `/api/schedule/${target.id}/rsvp/100000000000000001`)).json;
@@ -312,7 +313,7 @@ try {
   after = (await req('POST', `/api/schedule/${ids[0]}/postpone`)).json;
   assert.deepEqual(after.upcoming.map(e => e.game_date), ['2099-09-08', '2099-09-15', '2099-09-22'],
     'the whole season slides forward one interval');
-  assert.equal(after.upcoming[0].host, 'Alice', 'and the skipping host keeps their turn');
+  assert.equal(after.upcoming[0].host, 'Space Ghost', 'and the skipping host keeps their turn');
   ok('postpone cancels the night and shifts everything after it');
 
   ids = after.upcoming.map(e => e.id);
@@ -946,8 +947,8 @@ try {
     guilds: { cache: new Map([[fakeGuild.id, fakeGuild]]) }
   };
   const membersById = {
-    '100000000000000001': { id: '100000000000000001', displayName: 'Alice', roles: ['900000000000000010'] },
-    '100000000000000002': { id: '100000000000000002', displayName: 'Bob', roles: [] }
+    '100000000000000001': { id: '100000000000000001', displayName: 'Space Ghost', roles: ['900000000000000010'] },
+    '100000000000000002': { id: '100000000000000002', displayName: 'Zorak', roles: [] }
   };
   let discordDown = false;
   const lookupMember = async (userId) => {
@@ -1099,7 +1100,7 @@ try {
     assert.match(setCookieHeader, /HttpOnly/);
     assert.match(setCookieHeader, /SameSite=Lax/);
     assert.match(setCookieHeader, /Secure/);
-    const aliceCookie = setCookieHeader.split(';')[0];
+    const spaceGhostCookie = setCookieHeader.split(';')[0];
 
     const post2 = await authReq('POST', '/login', {
       headers: {
@@ -1113,19 +1114,19 @@ try {
     ok('GET /login never consumes the token; first POST signs in and second POST fails');
 
     // Valid cookie accesses the panel externally; tampered, expired, or wrong-key cookie is refused
-    const extHeaders = { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie };
+    const extHeaders = { 'CF-Connecting-IP': '203.0.113.9', Cookie: spaceGhostCookie };
     const extPanel = await authReq('GET', '/', { headers: extHeaders });
     assert.equal(extPanel.status, 200);
     assert.ok(extPanel.text.includes('id="app-name"'), 'valid cookie gets the panel');
     const extState = await authReq('GET', '/api/state', { headers: extHeaders });
     assert.equal(extState.status, 200);
-    assert.equal(extState.json.session.displayName, 'Alice');
+    assert.equal(extState.json.session.displayName, 'Space Ghost');
     assert.equal(extState.json.remoteAccess.editable, false, 'external sessions see remote access read-only');
 
     const nowSec = Math.floor(Date.now() / 1000);
     const expiredVal = signSession('100000000000000001', authKey, nowSec - SESSION_TTL_SEC - 10);
     const wrongKeyVal = signSession('100000000000000001', wrongKey, nowSec);
-    const tamperedVal = aliceCookie.slice('gnb_session='.length).replace(/^./, c => (c === 'A' ? 'B' : 'A'));
+    const tamperedVal = spaceGhostCookie.slice('gnb_session='.length).replace(/^./, c => (c === 'A' ? 'B' : 'A'));
     for (const [label, val] of [
       ['tampered', tamperedVal],
       ['expired', expiredVal],
@@ -1147,26 +1148,26 @@ try {
     ok('valid cookie grants external access, slides after 1 day, and bad cookies are refused');
 
     // Access rules end-to-end (everyone / role / off / deleted role / cache invalidation / fail-closed)
-    const bobCookie = `gnb_session=${signSession('100000000000000002', authKey)}`;
+    const zorakCookie = `gnb_session=${signSession('100000000000000002', authKey)}`;
     const strangerCookie = `gnb_session=${signSession('999999999999999999', authKey)}`;
 
-    // everyone: Alice & Bob allowed, stranger refused
+    // everyone: Space Ghost & Zorak allowed, stranger refused
     assert.equal((await authReq('GET', '/api/state', {
-      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: bobCookie }
-    })).status, 200, 'everyone allows Bob (server member)');
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: zorakCookie }
+    })).status, 200, 'everyone allows Zorak (server member)');
     assert.equal((await authReq('GET', '/api/state', {
       headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: strangerCookie }
     })).status, 401, 'everyone refuses a non-member');
 
-    // Switch to role (Game Crew): cache clears immediately, Bob is refused at once, Alice stays allowed
+    // Switch to role (Game Crew): cache clears immediately, Zorak is refused at once, Space Ghost stays allowed
     assert.equal((await authReq('PATCH', '/api/settings', {
       body: { panelAccess: 'role', panelRoleId: '900000000000000010' }
     })).status, 200);
     assert.equal((await authReq('GET', '/api/state', {
-      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie }
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: spaceGhostCookie }
     })).status, 200, 'role allows member with role');
     assert.equal((await authReq('GET', '/api/state', {
-      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: bobCookie }
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: zorakCookie }
     })).status, 401, 'role immediately refuses cached member without role');
 
     // Deleted/missing role refuses everyone
@@ -1174,13 +1175,13 @@ try {
       body: { panelAccess: 'role', panelRoleId: '900000000000099999' }
     })).status, 200);
     assert.equal((await authReq('GET', '/api/state', {
-      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie }
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: spaceGhostCookie }
     })).status, 401, 'missing/deleted role refuses everyone');
 
     // off refuses everyone
     assert.equal((await authReq('PATCH', '/api/settings', { body: { panelAccess: 'off' } })).status, 200);
     assert.equal((await authReq('GET', '/api/state', {
-      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: aliceCookie }
+      headers: { 'CF-Connecting-IP': '203.0.113.9', Cookie: spaceGhostCookie }
     })).status, 401, 'off refuses everyone');
 
     // Restore role access & verify fail-closed when Discord is unreachable

@@ -446,7 +446,8 @@ async function route(req, res, ctx) {
   }
   // search.js is imported by app.js as an ES module, and imported again by the
   // Discord command layer, so both surfaces rank search results identically.
-  if (req.method === 'GET' && (pathname === '/app.js' || pathname === '/search.js')) {
+  // theme.js is a plain script in <head> that sets the colour scheme early.
+  if (req.method === 'GET' && (pathname === '/app.js' || pathname === '/search.js' || pathname === '/theme.js')) {
     return sendAsset(res, pathname.slice(1), 200, extraHeaders);
   }
 

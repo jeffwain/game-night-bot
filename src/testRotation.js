@@ -19,7 +19,7 @@ const db = await import('./database.js');
 const { cmdRotationGenerate } = await import('./commands/rotation.js');
 const { buildRotation, upcomingIntervalDays, suggestNextStart } = await import('./rotation.js');
 
-const roster = ['Alice', 'Bob', 'Carol', 'Dan', 'Erin'];
+const roster = ['Space Ghost', 'Zorak', 'Brak', 'Dan', 'Erin'];
 roster.forEach((n, i) => db.addPlayer(n, String(100000000000000001n + BigInt(i))));
 db.togglePlayer('Erin');
 
@@ -47,7 +47,7 @@ await cmdRotationGenerate(it, opts({ start_date: '2099-04-06', interval_days: 7 
 let p = pend();
 assert.equal(p.length, 4, 'one night per ACTIVE player');
 assert.deepEqual(p.map(s => s.game_date), ['2099-04-06', '2099-04-13', '2099-04-20', '2099-04-27']);
-assert.deepEqual([...new Set(p.map(s => s.playerName))].sort(), ['Alice', 'Bob', 'Carol', 'Dan']);
+assert.deepEqual([...new Set(p.map(s => s.playerName))].sort(), ['Brak', 'Dan', 'Space Ghost', 'Zorak']);
 assert.equal(p.some(s => s.playerName === 'Erin'), false, 'benched player must not be drawn');
 assert.ok(it.calls[0]?.embeds?.length, '/update new replied with an embed');
 ok('/update new lays out one night per active player at the right interval');

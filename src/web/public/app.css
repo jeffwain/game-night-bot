@@ -351,6 +351,43 @@ body.busy .page-main {
   font-weight: 400;
 }
 
+/* ── Page - Sticky Bars ──────────────────────────────────────────────────── */
+/* Tools that stay in reach while a long tab scrolls, parked under the tab
+   strip. The page colour runs out to the section rules' bleed so rows don't
+   show past its ends. app.js measures the strip's height. */
+.sticky-bar {
+  position: sticky;
+  inset-block-start: var(--app-tabs-block-size, 3rem);
+  z-index: 4;
+  margin-inline: calc(var(--gn-section-bleed) * -1);
+  padding-block: var(--space-3);
+  padding-inline: var(--gn-section-bleed);
+  border-block-end: var(--border-width) solid;
+  border-image: var(--gn-fade-both) 1;
+  background: var(--gn-page);
+
+  /* Page colour reaching up under the tab strip, so a sub-pixel gap between
+     the two never lets scrolled rows peek through. Unstuck, it only covers
+     the empty gap above the bar. */
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block-end: 100%;
+    inset-inline: 0;
+    block-size: var(--space-2);
+    background: var(--gn-page);
+  }
+}
+
+/* Pulled in toward the tab strip and the first section: the tab's usual
+   section spacing left it floating on its own. */
+.settings-actions {
+  display: flex;
+  justify-content: end;
+  gap: var(--space-3);
+  margin-block: calc(var(--space-6) * -1);
+}
+
 /* ── Plates - Base ───────────────────────────────────────────────────────── */
 /* A label on a plate with 45° points. The gold edge is one clipped layer
    and the fill another, inset so the edge is the same width on the points
@@ -617,6 +654,57 @@ body.busy .page-main {
   pointer-events: none;
 }
 
+/* ── Forms - Button Group ────────────────────────────────────────────────── */
+/* Joined buttons over native radios, for a pick-one with few choices. The
+   picked one fills like a selected tab; a variant can set
+   --button-group-tone to fill with a colour of its own instead. */
+.button-group {
+  display: flex;
+}
+
+.button-group-option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--control-block-size);
+  padding-inline: var(--control-padding-inline);
+  border: var(--border-width) solid var(--gn-rule);
+  background: var(--gn-paper);
+  color: var(--button-group-tone, var(--color-text));
+  font-family: var(--font-ui);
+  font-size: var(--control-font-size);
+  font-weight: 900;
+  cursor: pointer;
+
+  & + & {
+    margin-inline-start: calc(var(--border-width) * -1);
+  }
+
+  input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Raised so the shared edge shows this option's border, not its
+     neighbour's. */
+  &:is(:hover, :has(:checked)) {
+    z-index: 1;
+    border-color: var(--button-group-tone, var(--gn-gold));
+  }
+
+  &:has(:checked) {
+    background: var(--button-group-tone, var(--gn-plate));
+    color: var(--button-group-tone-text, var(--gn-on-plate));
+  }
+
+  &:has(:focus-visible) {
+    outline: var(--focus-width) solid var(--gn-gold);
+    outline-offset: 0.1875rem;
+  }
+}
+
 /* ── Buttons ─────────────────────────────────────────────────────────────── */
 /* Card stock: a hairline frame inset from the edge, no shadow, and no
    movement when pressed. The frame is an outline, so focus gets its own
@@ -821,39 +909,54 @@ body.busy .page-main {
   --reply-tone: var(--gn-out);
 }
 
-/* People with a reply, in the edit dialog: names in the reply's tone, with
-   a quiet × to clear one. */
-.reply-names {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-4);
+/* Replies in the edit dialog: one row per person, name, picker, then a
+   quiet × at the end to clear the reply. The last column is kept even when
+   empty so every picker lines up. */
+.reply-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 2rem;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
 }
 
-.reply-name {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-1);
-  color: var(--reply-tone);
+.reply-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+/* The reply's tone fills the picked button. The tones are dark in light
+   mode and light in dark mode, so the text flips to match. */
+.reply-row .button-group-option {
+  --button-group-tone: var(--reply-tone);
+  --button-group-tone-text: light-dark(var(--gn-on-primary), var(--gn-ink-on-light));
+}
+
+.reply-row-name {
+  overflow: hidden;
   font-weight: 900;
-}
-
-.reply-name-out {
-  text-decoration: line-through;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reply-drop {
-  padding-inline: var(--space-1);
+  grid-column: 3;
+  justify-self: end;
+  padding-inline: var(--space-2);
   border: 0;
   background: none;
-  color: inherit;
+  color: var(--gn-gold-text);
+  font-size: var(--text-lg);
   opacity: 0.7;
+  cursor: pointer;
 
   &:hover {
     opacity: 1;
   }
 }
 
-/* ── Lists - Columns ─────────────────────────────────────────────────────── */
+/* ── Lists - Columns─────────────────────────────────────────────────────── */
 /* Every row is its own grid, so a list with a label row gives its actions a
    fixed width: an auto column would size differently in the label row. */
 .upcoming-list {

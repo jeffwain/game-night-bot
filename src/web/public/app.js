@@ -28,11 +28,23 @@ let showExpansions = false;
 // "Owned only" default; an empty set means no status filter at all.
 let pickedStatuses = new Set(['own']);
 let syncPoll = null;
+// True once a field Save changes covers has been edited and not yet saved.
+// Every refresh redraws Settings from the server, so while this is set the
+// fields keep what was typed instead of snapping back.
+let settingsDirty = false;
 
 // ---------------------------------------------------------------- helpers
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
+
+// Save and Cancel only light up when there is something to save or discard.
+function setSettingsDirty(dirty) {
+  settingsDirty = dirty;
+  $('#save-settings').disabled = !dirty;
+  $('#cancel-settings').disabled = !dirty;
+}
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -194,18 +206,38 @@ function bggField(player) {
                  autocomplete="off" spellcheck="false">`;
 }
 
-// Who replied, as names in their reply's tone. The edit dialog adds a × to
-// clear each one.
-function replyNames(rsvps, { removable = false } = {}) {
-  if (!rsvps.length) return '<span class="row-note">No replies yet</span>';
-  const tone = { going: 'in', tentative: 'maybe', out: 'out' };
-  return `<div class="reply-names">${rsvps.map(r => {
-    const drop = removable
-      ? `<button class="reply-drop" data-drop="${esc(r.id)}" aria-label="Clear ${esc(r.name)}'s reply">×</button>`
+// One row per person in the edit dialog: every linked player in the rotation,
+// plus anyone else who replied (a benched player, or a Discord user who isn't
+// a player). Picking In / Maybe / Out sets the reply; × clears it.
+function replyRows(entry) {
+  const replied = new Map(entry.rsvps.map(r => [r.id, r]));
+  const people = state.players
+    .filter(p => p.discord_id && (p.is_active || replied.has(String(p.discord_id))))
+    .map(p => ({ id: String(p.discord_id), name: p.name }));
+  for (const r of entry.rsvps) {
+    if (!people.some(p => p.id === r.id)) people.push({ id: r.id, name: r.name, unknown: r.source === 'unknown' });
+  }
+  if (!people.length) return '<span class="row-note">No players have a Discord ID yet.</span>';
+  people.sort((a, b) => a.name.localeCompare(b.name));
+
+  const choices = [['going', 'In', 'in'], ['tentative', 'Maybe', 'maybe'], ['out', 'Out', 'out']];
+  return people.map(person => {
+    const status = replied.get(person.id)?.status;
+    const name = `<span class="reply-row-name"${person.unknown ? ' title="Not linked to any player"' : ''}>${esc(person.name)}</span>`;
+    const picker = choices.map(([value, label, tone]) => `
+        <label class="button-group-option reply-count-${tone}">
+          <input type="radio" name="rsvp-${esc(person.id)}" value="${value}" data-rsvp="${esc(person.id)}"${status === value ? ' checked' : ''}>${label}
+        </label>`).join('');
+    const drop = status
+      ? `<button class="reply-drop" data-drop="${esc(person.id)}" aria-label="Clear ${esc(person.name)}'s reply">×</button>`
       : '';
-    const unknown = r.source === 'unknown' ? ' title="Not linked to any player"' : '';
-    return `<span class="reply-name reply-count-${tone[r.status] || 'in'} reply-name-${tone[r.status] || 'in'}"${unknown}>${esc(r.name)}${drop}</span>`;
-  }).join('')}</div>`;
+    return `
+    <div class="reply-row">
+      ${name}
+      <div class="button-group" role="radiogroup" aria-label="${esc(person.name)}'s reply">${picker}</div>
+      ${drop}
+    </div>`;
+  }).join('');
 }
 
 // Who came to a past night: in and maybe, as plain italic names.
@@ -780,12 +812,14 @@ function watchSync() {
 }
 
 function renderSettings() {
-  $('#set-name').value = state.settings.displayName || '';
-  $('#set-name').placeholder = 'Game Night';
-  $('#set-reminder').value = state.settings.reminderTime || state.reminder.timeLabel;
-  $('#set-tz').value = state.settings.timezone || state.timezone;
-  $('#set-announce').value = state.settings.announcementsChannel;
-  $('#set-notify').value = state.settings.notificationsChannel;
+  if (!settingsDirty) {
+    $('#set-name').value = state.settings.displayName || '';
+    $('#set-reminder').value = state.settings.reminderTime || state.reminder.timeLabel;
+    $('#set-tz').value = state.settings.timezone || state.timezone;
+    $('#set-announce').value = state.settings.announcementsChannel;
+    $('#set-notify').value = state.settings.notificationsChannel;
+    $('#set-bgg-username').value = state.settings.bggUsername || '';
+  }
   $('#settings-hint').textContent =
     `Reminders go out at ${state.reminder.timeLabel} ${state.reminder.timezone}. Saving takes effect straight away.`;
 
@@ -807,7 +841,6 @@ function renderSettings() {
 
   $('#bgg-hint').textContent = '';
 
-  $('#set-bgg-username').value = state.settings.bggUsername || '';
   const bits = [];
   if (state.settings.bggUsername) bits.push(`Plays will be logged as ${state.settings.bggUsername}`);
   else bits.push('Set a BGG username here');
@@ -834,16 +867,18 @@ function renderRemoteAccess() {
   const roleSelect = $('#set-panel-role');
   if (!urlInput || !accessSelect || !roleSelect) return;
 
-  urlInput.value = ra.url || '';
+  // Unsaved edits win over the server's copy; see settingsDirty.
+  const url = settingsDirty ? urlInput.value : ra.url || '';
+  const access = settingsDirty ? accessSelect.value : ra.access || 'everyone';
+  const roleId = settingsDirty ? roleSelect.value : ra.roleId || '';
+  urlInput.value = url;
   const everyoneOpt = accessSelect.querySelector('option[value="everyone"]');
   if (everyoneOpt) {
     everyoneOpt.textContent = ra.guildName ? `Everyone in ${ra.guildName}` : 'Everyone in the server';
   }
-  const access = ra.access || 'everyone';
   accessSelect.value = access;
 
   const roles = ra.roles || [];
-  const roleId = ra.roleId || '';
   const opts = [];
   if (roles.length) {
     opts.push('<option value="">Choose a role…</option>');
@@ -873,7 +908,7 @@ function renderRemoteAccess() {
   const sub = $('#remote-access-sub');
   if (sub) {
     if (!ra.url) sub.textContent = 'Home network only.';
-    else if (access === 'off' || ra.roleMissing) sub.textContent = 'Off.';
+    else if (ra.access === 'off' || ra.roleMissing) sub.textContent = 'Off.';
     else sub.textContent = 'On.';
   }
 
@@ -957,7 +992,6 @@ function openEditor(id) {
   if (!entry) return;
   editingId = id;
 
-  const linkable = state.players.filter(p => p.discord_id);
   $('#editor-title').textContent = prettyDate(entry.game_date);
   $('#editor-sub').textContent = `${entry.host} hosts.`;
 
@@ -994,22 +1028,7 @@ function openEditor(id) {
 
     <div class="step">
       <div class="step-head"><h3 class="step-title">Replies</h3></div>
-      <div id="ed-rsvps">${replyNames(entry.rsvps, { removable: true })}</div>
-      <div class="form-row">
-        <div class="mimic-field">
-          <label class="mimic-field-label" for="ed-rsvp-who">Player</label>
-          <select class="mimic-input" id="ed-rsvp-who">${linkable.map(p => `<option value="${esc(p.discord_id)}">${esc(p.name)}</option>`).join('') || '<option value="">No players have a Discord ID</option>'}</select>
-        </div>
-        <div class="mimic-field form-field-interval">
-          <label class="mimic-field-label" for="ed-rsvp-status">Reply</label>
-          <select class="mimic-input" id="ed-rsvp-status">
-            <option value="going">In</option>
-            <option value="tentative">Maybe</option>
-            <option value="out">Out</option>
-          </select>
-        </div>
-        <button class="mimic-button" id="ed-rsvp-add"${linkable.length ? '' : ' disabled'}>Set reply</button>
-      </div>
+      <div class="reply-rows" id="ed-rsvps">${replyRows(entry)}</div>
     </div>
 
     <div class="step">
@@ -1033,21 +1052,26 @@ function openEditor(id) {
   `;
 
   // RSVP edits apply immediately -- they are their own endpoints, and batching
-  // them into Save would mean re-implementing the merge on the client.
-  $('#ed-rsvps').onclick = async ev => {
+  // them into Save would mean re-implementing the merge on the client. Only
+  // the replies redraw, so unsaved edits elsewhere in the dialog survive.
+  // On failure they redraw too, putting back what is actually stored.
+  const redrawReplies = () => {
+    const fresh = [...state.upcoming, ...state.past].find(e => e.id === id);
+    if (fresh) $('#ed-rsvps').innerHTML = replyRows(fresh);
+  };
+  $('#ed-rsvps').onchange = ev => {
+    const discordId = ev.target.dataset?.rsvp;
+    if (!discordId) return;
+    mutate(`schedule/${id}/rsvp`, {
+      method: 'POST',
+      body: { discord_id: discordId, status: ev.target.value }
+    }, 'Reply set').catch(() => {}).finally(redrawReplies);
+  };
+  $('#ed-rsvps').onclick = ev => {
     const discordId = ev.target.dataset?.drop;
     if (!discordId) return;
-    await mutate(`schedule/${id}/rsvp/${discordId}`, { method: 'DELETE' }, 'Reply cleared');
-    openEditor(id);
-  };
-  $('#ed-rsvp-add').onclick = async () => {
-    const discordId = $('#ed-rsvp-who').value;
-    if (!discordId) return;
-    await mutate(`schedule/${id}/rsvp`, {
-      method: 'POST',
-      body: { discord_id: discordId, status: $('#ed-rsvp-status').value }
-    }, 'Reply set');
-    openEditor(id);
+    mutate(`schedule/${id}/rsvp/${discordId}`, { method: 'DELETE' }, 'Reply cleared')
+      .catch(() => {}).finally(redrawReplies);
   };
 
   const skip = $('#ed-skip');
@@ -1206,6 +1230,16 @@ function focusCard(id) {
 // ---------------------------------------------------------------- wiring
 
 document.addEventListener('DOMContentLoaded', () => {
+  // The sticky bars on Games and Settings sit just under the sticky tab strip,
+  // whose height changes when its tabs wrap or the text size changes. The
+  // exact height, not offsetHeight: that rounds, and at display scaling like
+  // 125% the rounding left a gap the rows showed through.
+  const tabsBar = $('.app-tabs-bar');
+  new ResizeObserver(() => {
+    const height = tabsBar.getBoundingClientRect().height;
+    document.documentElement.style.setProperty('--app-tabs-block-size', `${height}px`);
+  }).observe(tabsBar);
+
   $$('.app-tab').forEach(btn => {
     btn.onclick = () => showTab(btn.dataset.tab);
     // Left/right arrows move between tabs, which is what a tablist should do.
@@ -1320,6 +1354,31 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#set-panel-access').onchange = () => {
     $('#set-panel-role-wrap').hidden = $('#set-panel-access').value !== 'role';
   };
+  for (const id of ['#set-name', '#set-reminder', '#set-tz', '#set-announce', '#set-notify',
+    '#set-panel-url', '#set-panel-access', '#set-panel-role', '#set-bgg-username']) {
+    $(id).addEventListener('input', () => setSettingsDirty(true));
+  }
+  // Colour scheme: this browser's choice, applied at once and kept out of
+  // Save changes. theme.js applies it on load; see there.
+  const scheme = (() => {
+    try { return localStorage.getItem('gn-color-scheme') || 'system'; } catch { return 'system'; }
+  })();
+  $(`input[name="set-scheme"][value="${scheme}"]`).checked = true;
+  $('#set-scheme').onchange = ev => {
+    const picked = ev.target.value;
+    document.documentElement.style.colorScheme = picked === 'system' ? '' : picked;
+    try {
+      if (picked === 'system') localStorage.removeItem('gn-color-scheme');
+      else localStorage.setItem('gn-color-scheme', picked);
+    } catch {
+      // Storage blocked: it still applies until the page reloads.
+    }
+  };
+
+  $('#cancel-settings').onclick = () => {
+    setSettingsDirty(false);
+    renderSettings();
+  };
   $('#save-settings').onclick = () => {
     const body = {
       displayName: $('#set-name').value.trim(),
@@ -1334,12 +1393,16 @@ document.addEventListener('DOMContentLoaded', () => {
       body.panelAccess = $('#set-panel-access').value;
       body.panelRoleId = $('#set-panel-role').value;
     }
-    return mutate('settings', { method: 'PATCH', body }, 'Settings saved').catch(() => {});
+    // Dirty stays set until the save lands, so a failed one keeps the edits
+    // on screen. Then redraw to show what the server actually stored.
+    return mutate('settings', { method: 'PATCH', body }, 'Settings saved')
+      .then(() => { setSettingsDirty(false); renderSettings(); })
+      .catch(() => {});
   };
 
   // --- board game collection ---
-  // Its own Save, deliberately. The global "Save settings" button lives at the
-  // bottom of the tab past two other cards, and a token typed up here and left
+  // Its own Save, deliberately. The global "Save changes" button covers the
+  // other cards' fields, not this one, and a token typed up here and left
   // unsaved looks identical to one that saved and cleared itself.
   const saveCollectionSettings = () => {
     const pasted = $('#set-bgg-request').value.trim();

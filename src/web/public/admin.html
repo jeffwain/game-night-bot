@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="mimic/mimic-tokens.css">
 <link rel="stylesheet" href="mimic/mimic-components.css">
 <link rel="stylesheet" href="app.css">
+<script src="theme.js"></script>
 </head>
 <body>
 
@@ -136,7 +137,7 @@
       </div>
       <p class="section-note" id="games-sub"></p>
       <div class="section-body">
-        <div class="games-tools">
+        <div class="sticky-bar games-tools">
           <div class="mimic-search">
             <input class="mimic-input" id="games-search" type="search" placeholder="Search games"
                    aria-label="Search games by name" autocomplete="off">
@@ -165,7 +166,7 @@
         <div class="form-row">
           <div class="mimic-field">
             <label class="mimic-field-label" for="new-player-name">Name</label>
-            <input class="mimic-input" id="new-player-name" placeholder="Alice" autocomplete="off">
+            <input class="mimic-input" id="new-player-name" placeholder="Space Ghost" autocomplete="off">
           </div>
           <div class="mimic-field">
             <label class="mimic-field-label" for="new-player-discord">Discord ID (optional)</label>
@@ -182,6 +183,11 @@
 
   <!-- ------------------------------------------------------------ SETTINGS -->
   <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-settings" tabindex="-1" hidden>
+    <div class="sticky-bar settings-actions">
+      <button class="mimic-button mimic-button-quiet" id="cancel-settings" disabled>Cancel</button>
+      <button class="mimic-button mimic-button-primary" id="save-settings" disabled>Save changes</button>
+    </div>
+
     <div class="page-section">
       <div class="section-head"><h2 class="plate plate-banner">This group</h2></div>
       <div class="section-body">
@@ -346,12 +352,23 @@
     </div>
 
     <div class="page-section">
-      <div class="section-head"><h2 class="plate plate-banner">Storage</h2></div>
-      <p class="section-note" id="storage-hint"></p>
+      <div class="section-head"><h2 class="plate plate-banner">Appearance</h2></div>
+      <div class="section-body">
+        <div class="mimic-field">
+          <span class="mimic-field-label" id="set-scheme-label">Colour scheme</span>
+          <div class="button-group" role="radiogroup" aria-labelledby="set-scheme-label" id="set-scheme">
+            <label class="button-group-option"><input type="radio" name="set-scheme" value="system">System</label>
+            <label class="button-group-option"><input type="radio" name="set-scheme" value="light">Light</label>
+            <label class="button-group-option"><input type="radio" name="set-scheme" value="dark">Dark</label>
+          </div>
+          <span class="mimic-field-hint">Applies straight away, in this browser only.</span>
+        </div>
+      </div>
     </div>
 
-    <div class="form-actions">
-      <button class="mimic-button mimic-button-primary" id="save-settings">Save settings</button>
+    <div class="page-section">
+      <div class="section-head"><h2 class="plate plate-banner">Storage</h2></div>
+      <p class="section-note" id="storage-hint"></p>
     </div>
   </section>
 </main>
