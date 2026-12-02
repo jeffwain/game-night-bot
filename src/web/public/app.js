@@ -105,8 +105,11 @@ function toast(message, isError = false) {
 
 // ---------------------------------------------------------------- transport
 
+// Only changes dim the page. Reads are mostly background polls (state every
+// 30s, sync progress every 1.5s), and dimming for those made the page blink.
 async function api(path, options = {}) {
-  document.body.classList.add('busy');
+  const dims = (options.method || 'GET') !== 'GET';
+  if (dims) document.body.classList.add('busy');
   try {
     const res = await fetch(`/api/${path}`, {
       method: options.method || 'GET',
@@ -121,7 +124,7 @@ async function api(path, options = {}) {
     if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
     return data;
   } finally {
-    document.body.classList.remove('busy');
+    if (dims) document.body.classList.remove('busy');
   }
 }
 
