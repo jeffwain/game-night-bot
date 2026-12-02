@@ -1,3 +1,8 @@
+# v3.0.1
+
+- Cleanup and UI refinement
+- Fix refresh behavior to stop making the screen flicker
+
 # v3.0.0
 
 - Compiled collection data cleanup
